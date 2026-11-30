@@ -6,6 +6,9 @@ import { PluggyClient } from 'pluggy-sdk'
 import { createApp } from './app.js'
 import { createAiFeature } from './ai/index.js'
 import { parseOrigins } from './auth.js'
+import { createInviteService, createInvitesRouter } from './invites.js'
+import { createLimiter } from './limiter.js'
+import { createPublicInviteRouter } from './public-routes.js'
 import { withAfterSync } from './push/after-sync.js'
 import { createPushFeature } from './push/index.js'
 import { cleanExistingDescriptions, syncAll, syncConnection, syncItem } from './sync.js'
@@ -25,6 +28,13 @@ const pluggy = new PluggyClient({
 })
 const serviceAccount = JSON.parse(required('FIREBASE_SERVICE_ACCOUNT'))
 const origins = parseOrigins(required('ALLOWED_ORIGINS'))
+// Casal do dono (D-02: so ele gera convite de grupo novo). Sem OWNER_HID o servidor nao sobe.
+const ownerHid = required('OWNER_HID')
+// Convites ficam desligados ate o passo final da fase 8: so a string "true" liga.
+const invitesEnabled = process.env.INVITES_ENABLED === 'true'
+const maxHouseholds = process.env.MAX_HOUSEHOLDS ?? '4'
+// Saltos de proxy confiaveis para req.ip (Railway: 1). 0 desliga.
+const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 1)
 
 if (process.env.APP_API_KEY) {
   console.warn('[server] APP_API_KEY nao e mais usada (a API aceita so token do Firebase); remova a variavel')
@@ -51,6 +61,25 @@ db.settings({ ignoreUndefinedProperties: true })
 const push = createPushFeature({ db, messaging: getMessaging() })
 const features = [push, createAiFeature({ db })]
 
+// Convites e cadastro (D-01 a D-04): servico com Admin SDK, router autenticado em /api/invites e
+// rotas publicas em /public/invite com freio por IP (10 por 15 min) e global (60 por hora).
+const invites = createInviteService({
+  db,
+  auth: getAuth(),
+  env: { OWNER_HID: ownerHid, INVITES_ENABLED: String(invitesEnabled), MAX_HOUSEHOLDS: maxHouseholds },
+})
+features.push({ mounts: [{ path: '/api/invites', router: createInvitesRouter({ service: invites }) }] })
+const publicRouters = [
+  {
+    path: '/public/invite',
+    router: createPublicInviteRouter({
+      service: invites,
+      ipLimiter: createLimiter({ max: 10, windowMs: 15 * 60_000 }),
+      globalLimiter: createLimiter({ max: 60, windowMs: 60 * 60_000 }),
+    }),
+  },
+]
+
 // Rota, webhook e agendador usam o mesmo sync envolvido: depois de importar, o push avalia os
 // avisos da pessoa sem atrasar nem alterar a sincronizacao.
 const sync = withAfterSync(
@@ -67,6 +96,8 @@ const app = createApp({
   origins,
   webhookSecret: webhookSecrets,
   features,
+  publicRouters,
+  trustProxy: trustProxyHops,
 })
 
 const port = Number(process.env.PORT ?? 3000)

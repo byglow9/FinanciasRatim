@@ -26,6 +26,8 @@ export function createApp({
   now = () => new Date(),
   webhookSecret,
   features = [],
+  publicRouters = [],
+  trustProxy = 0,
 }) {
   if (!Array.isArray(origins) || origins.length === 0) {
     throw new Error('ALLOWED_ORIGINS obrigatoria: informe ao menos uma origem')
@@ -40,7 +42,17 @@ export function createApp({
     }
   }
 
+  // publicRouters: lista de { path, router } montados ANTES do portao /api, cada um atras do originGuard
+  // e so em caminhos /public/ (convite e cadastro: nao ha token do Firebase, o token do convite autentica).
+  for (const mount of publicRouters) {
+    if (typeof mount?.path !== 'string' || !mount.path.startsWith('/public/') || !mount.router) {
+      throw new Error('rota publica invalida: o caminho de cada router deve comecar com /public/')
+    }
+  }
+
   const app = express()
+  // Atras do proxy (Railway) o IP real vem do cabecalho; numero de saltos confiaveis (0 = desligado).
+  if (Number(trustProxy) > 0) app.set('trust proxy', Number(trustProxy))
   app.use(cors({ origin: origins }))
   app.use(express.json())
 
@@ -82,6 +94,12 @@ export function createApp({
         }
       })()
     })
+  }
+
+  for (const mount of publicRouters) app.use(mount.path, originGuard(origins), mount.router)
+  if (publicRouters.length > 0) {
+    // Corpo malformado nas rotas publicas: resposta fixa, sem detalhe do parser.
+    app.use('/public', (_err, _req, res, _next) => res.status(400).json({ error: 'Dados invalidos' }))
   }
 
   app.use('/api', originGuard(origins), requireOwner(verifyToken))

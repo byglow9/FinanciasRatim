@@ -6,9 +6,12 @@ import { originGuard, requireOwner } from './auth.js'
 import { asResolver } from './pluggy-pool.js'
 import {
   HANDLED_EVENTS,
+  HID_RE,
   ITEM_ID_RE,
+  buildWebhookUrl,
   createSeenEvents,
   secretMatches,
+  signatureMatches,
   validateWebhookBody,
 } from './webhook.js'
 
@@ -19,6 +22,9 @@ const PEOPLE = ['ele', 'ela']
 // webhookSecret (string, lista ou ausente: sem segredo a rota do webhook nao existe).
 // Banco por grupo (D-07): pluggyFor(hid) -> cliente Pluggy do grupo ou nulo (sem ele, usa o `pluggy`
 // unico de antes) e bank (o pool, com status, save e clear) para as rotas de credenciais.
+// Webhook por grupo: webhookUrlKey (chave do HMAC por hid, string ou lista) liga a rota
+// /webhooks/pluggy/h/:hid/:sig; publicServerUrl monta a webhookUrl do connect token; ownerHid separa
+// o dono (cliente do ambiente, sem webhookUrl) dos grupos.
 // O dono dos dados vem sempre de req.owner (token verificado), nunca do corpo (FUND-04).
 export function createApp({
   verifyToken,
@@ -30,6 +36,9 @@ export function createApp({
   origins,
   now = () => new Date(),
   webhookSecret,
+  webhookUrlKey,
+  publicServerUrl,
+  ownerHid,
   features = [],
   publicRouters = [],
   trustProxy = 0,
@@ -104,6 +113,43 @@ export function createApp({
     })
   }
 
+  // Webhook por grupo (D-07): so existe com a chave. A assinatura HMAC do hid na URL autentica a
+  // Pluggy (que nao envia cabecalho); o corpo e so sinal. O grupo so sincroniza item que e dele.
+  const signingKeys = (Array.isArray(webhookUrlKey) ? webhookUrlKey : [webhookUrlKey]).filter(
+    (k) => typeof k === 'string' && k
+  )
+  if (signingKeys.length > 0) {
+    const seenGroup = createSeenEvents()
+    app.post('/webhooks/pluggy/h/:hid/:sig', (req, res) => {
+      const { hid, sig } = req.params
+      if (!HID_RE.test(hid) || !signatureMatches(sig, signingKeys, hid)) {
+        return res.status(401).json({ error: 'Nao autorizado' })
+      }
+      const parsed = validateWebhookBody(req.body)
+      if (!parsed.ok) return res.status(400).json({ error: 'Evento invalido' })
+      const { event, eventId, itemId } = parsed
+      const handled = HANDLED_EVENTS.has(event)
+      res.status(200).json(handled ? { ok: true } : { ok: true, ignored: true })
+      if (!handled) return
+      // O eventId vale por grupo: o reenvio sincroniza uma vez so.
+      if (seenGroup.seen(`${hid}\u0000${eventId}`)) return
+
+      ;(async () => {
+        try {
+          const ref = db.collection('bankConnections').doc(itemId)
+          const snap = await ref.get()
+          // Item inexistente ou de outro grupo: ignorado em silencio.
+          if (!snap.exists || snap.data().ownerId !== hid) return
+          await ref.set({ lastWebhookAt: Timestamp.now(), lastWebhookEvent: event }, { merge: true })
+          await sync.syncItem(db, resolve, itemId)
+          console.log('[webhook] grupo', event, 'item=' + itemId.slice(0, 8))
+        } catch (err) {
+          console.error('[webhook] falha no processamento do grupo:', String(err?.code ?? 'erro'))
+        }
+      })()
+    })
+  }
+
   for (const mount of publicRouters) app.use(mount.path, originGuard(origins), mount.router)
   if (publicRouters.length > 0) {
     // Corpo malformado nas rotas publicas: resposta fixa, sem detalhe do parser.
@@ -122,6 +168,16 @@ export function createApp({
       // A mensagem crua (SDK, banco) fica so no log; o cliente recebe texto fixo.
       res.status(500).json({ error: 'Erro interno' })
     })
+
+  // Opcoes do connect token: o dono segue como sempre (clientUserId da pessoa, sem webhookUrl); um
+  // grupo leva hid e pessoa no clientUserId e a webhookUrl propria quando ha URL publica e chave.
+  const tokenOptions = (hid, person) => {
+    if (!ownerHid || hid === ownerHid) return { clientUserId: person }
+    const options = { clientUserId: `${hid}:${person}` }
+    const webhookUrl = buildWebhookUrl({ publicUrl: publicServerUrl, key: webhookUrlKey, hid })
+    if (webhookUrl) options.webhookUrl = webhookUrl
+    return options
+  }
 
   // Token de curta duração para abrir o widget Pluggy Connect no site.
   app.post(
@@ -143,13 +199,13 @@ export function createApp({
         // A pessoa e a do documento, nunca a do corpo.
         const client = await resolve(req.owner.hid)
         if (!client) return res.status(409).json({ error: 'Banco nao configurado' })
-        const { accessToken } = await client.createConnectToken(itemId, { clientUserId: doc.person })
+        const { accessToken } = await client.createConnectToken(itemId, tokenOptions(req.owner.hid, doc.person))
         return res.json({ accessToken })
       }
       if (!PEOPLE.includes(person)) return res.status(400).json({ error: 'Pessoa invalida' })
       const client = await resolve(req.owner.hid)
       if (!client) return res.status(409).json({ error: 'Banco nao configurado' })
-      const { accessToken } = await client.createConnectToken(undefined, { clientUserId: person })
+      const { accessToken } = await client.createConnectToken(undefined, tokenOptions(req.owner.hid, person))
       res.json({ accessToken })
     })
   )

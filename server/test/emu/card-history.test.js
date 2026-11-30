@@ -211,6 +211,19 @@ describe('script do historico do cartao (D-13)', () => {
     assert.deepEqual(res.opened, [])
   })
 
+  test('com OWNER_HID no ambiente recusa --hid de outro grupo sem abrir nada (D-07)', async () => {
+    for (const argv of [['--hid', HID], ['--hid', HID, '--dry-run'], ['--hid', HID, '--apply', '--backup', 'qualquer.json']]) {
+      const res = await cli(argv, { env: { ...ENV, OWNER_HID: 'casal-do-dono-9999' } })
+      assert.equal(res.code, 1, argv.join(' '))
+      assert.match(res.out, /OWNER_HID/)
+      assert.deepEqual(res.opened, [])
+    }
+    // o proprio casal do dono segue o caminho de sempre
+    const own = await cli(['--hid', HID], { env: { ...ENV, OWNER_HID: HID } })
+    assert.doesNotMatch(own.out, /OWNER_HID/)
+    assert.ok(own.opened.includes('db'))
+  })
+
   test('o padrao e o ensaio: nao grava nada, imprime as contagens e o proximo passo', async () => {
     await seed()
     const before = await snapshotOf(db)

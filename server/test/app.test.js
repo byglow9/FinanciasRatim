@@ -4,6 +4,7 @@ import { createApp } from '../src/app.js'
 import { randomBytes } from 'node:crypto'
 import { monthRange } from '../../shared/core/time.js'
 import { createPluggyPool } from '../src/pluggy-pool.js'
+import { buildWebhookUrl, webhookSignature } from '../src/webhook.js'
 import { createLimiter } from '../src/limiter.js'
 import { createFakeFirestore } from './_fake-firestore.js'
 
@@ -17,6 +18,7 @@ const CLAIMS = {
   'tok-outro': { uid: 'u-outro', hid: 'casalB', person: 'ele' },
   'tok-semhid': { uid: 'u-sem' },
   'tok-c': { uid: 'u-c', hid: 'casalC', person: 'ele' },
+  'tok-grp': { uid: 'u-grp', hid: 'grp_casalBBBB', person: 'ele' },
 }
 
 const verifyToken = async (token) => {
@@ -576,6 +578,7 @@ describe('POST /webhooks/pluggy', () => {
 })
 
 describe('credenciais da Pluggy por grupo (D-07)', () => {
+  const WEBHOOK_KEY = 'chave-da-url-do-webhook-0123456789abcdef'
   const KEY = randomBytes(32)
   const ID_B = 'client-id-do-grupo-B-0123456789'
   const SECRET_B = 'segredo-do-grupo-B-ABCDEF-0123456789'
@@ -611,7 +614,7 @@ describe('credenciais da Pluggy por grupo (D-07)', () => {
     },
   })
 
-  const startApp = async ({ keys = [KEY], limiterMax = 5 } = {}) => {
+  const startApp = async ({ keys = [KEY], limiterMax = 5, webhook = true } = {}) => {
     pool = createPluggyPool({
       db,
       ownerHid: 'casalA',
@@ -640,6 +643,8 @@ describe('credenciais da Pluggy por grupo (D-07)', () => {
       },
       origins: [ORIGIN],
       now: () => NOW,
+      ownerHid: 'casalA',
+      ...(webhook ? { webhookUrlKey: WEBHOOK_KEY, publicServerUrl: 'https://api.exemplo.test' } : {}),
     })
     await new Promise((resolve) => {
       server = app.listen(0, resolve)
@@ -870,5 +875,185 @@ describe('credenciais da Pluggy por grupo (D-07)', () => {
     const res = await call('/api/connections', { method: 'POST', token: 'tok-outro', body: { person: 'ele', itemId: 'item-b-9' } })
     assert.equal(res.status, 500)
     assert.deepEqual(await res.json(), { error: 'Erro interno' })
+  })
+
+  test('connect token de grupo traz clientUserId com hid e pessoa e a webhookUrl propria; o do dono nao muda', async () => {
+    await put('tok-grp', { clientId: ID_B, clientSecret: SECRET_B })
+    await call('/api/connect-token', { method: 'POST', token: 'tok-grp', body: { person: 'ela' } })
+    // a primeira chamada ao cliente e a validacao da gravacao; a do connect token e a ultima
+    const group = calls.filter((c) => c[0] === ID_B).at(-1)
+    assert.equal(group[2].clientUserId, 'grp_casalBBBB:ela')
+    assert.equal(group[2].webhookUrl, buildWebhookUrl({ publicUrl: 'https://api.exemplo.test', key: WEBHOOK_KEY, hid: 'grp_casalBBBB' }))
+    assert.match(group[2].webhookUrl, /^https:\/\/api\.exemplo\.test\/webhooks\/pluggy\/h\/grp_casalBBBB\/[0-9a-f]{64}$/)
+
+    // reconexao de item do grupo: pessoa do documento
+    db.store.set('bankConnections/item-b-1', { ownerId: 'grp_casalBBBB', person: 'ele' })
+    await call('/api/connect-token', { method: 'POST', token: 'tok-grp', body: { itemId: 'item-b-1', person: 'ela' } })
+    const reconnect = calls.filter((c) => c[0] === ID_B).at(-1)
+    assert.equal(reconnect[2].clientUserId, 'grp_casalBBBB:ele')
+    assert.equal(typeof reconnect[2].webhookUrl, 'string')
+
+    calls.length = 0
+    await call('/api/connect-token', { method: 'POST', token: 'tok-ele', body: { person: 'ele' } })
+    assert.deepEqual(calls[0], ['dono', undefined, { clientUserId: 'ele' }])
+  })
+
+  test('sem WEBHOOK_URL_KEY ou PUBLIC_SERVER_URL o grupo segue so com polling, sem erro e sem a rota', async () => {
+    await new Promise((resolve) => server.close(resolve))
+    await startApp({ webhook: false })
+    await put('tok-grp', { clientId: ID_B, clientSecret: SECRET_B })
+    const res = await call('/api/connect-token', { method: 'POST', token: 'tok-grp', body: { person: 'ele' } })
+    assert.equal(res.status, 200)
+    const group = calls.filter((c) => c[0] === ID_B).at(-1)
+    assert.deepEqual(group[2], { clientUserId: 'grp_casalBBBB:ele' })
+    assert.equal('webhookUrl' in group[2], false)
+    const hook = await fetch(`${base}/webhooks/pluggy/h/grp_casalBBBB/${webhookSignature(WEBHOOK_KEY, 'grp_casalBBBB')}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ event: 'item/updated', eventId: 'e1', itemId: 'item-b-1' }),
+    })
+    assert.equal(hook.status, 404)
+  })
+})
+
+describe('POST /webhooks/pluggy/h/:hid/:sig (webhook por grupo)', () => {
+  const KEY = 'chave-da-url-do-webhook-0123456789abcdef'
+  let server
+  let base
+  let db
+  let calls
+  let logs
+
+  before(async () => {
+    db = fakeDb()
+    calls = []
+    const app = createApp({
+      verifyToken,
+      db,
+      pluggy: fakePluggy(calls),
+      sync: fakeSync(calls),
+      origins: [ORIGIN],
+      now: () => NOW,
+      webhookSecret: WH_SECRET,
+      webhookUrlKey: KEY,
+    })
+    await new Promise((resolve) => {
+      server = app.listen(0, resolve)
+    })
+    base = `http://127.0.0.1:${server.address().port}`
+  })
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  beforeEach(() => {
+    db.store.clear()
+    calls.length = 0
+    logs = []
+    mock.restoreAll()
+    for (const level of ['log', 'warn', 'error']) {
+      mock.method(console, level, (...args) => logs.push(args.map(String).join(' ')))
+    }
+  })
+
+  const ev = (extra = {}) => ({
+    event: 'item/updated',
+    eventId: `ev-${Math.random().toString(36).slice(2)}`,
+    itemId: 'item-grp-b-1',
+    ...extra,
+  })
+  const hook = (hid, body, sig = webhookSignature(KEY, hid)) =>
+    fetch(`${base}/webhooks/pluggy/h/${hid}/${sig}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+  const syncCalls = () => calls.filter((c) => c[0] === 'syncItem')
+  const seed = (itemId, ownerId) => db.store.set(`bankConnections/${itemId}`, { ownerId, person: 'ele' })
+
+  test('assinatura errada, ausente ou de outro hid responde 401 e nao sincroniza', async () => {
+    seed('item-grp-b-1', 'casalBBBB')
+    assert.equal((await hook('casalBBBB', ev(), 'a'.repeat(64))).status, 401)
+    assert.equal((await hook('casalBBBB', ev(), 'curta')).status, 401)
+    assert.equal((await hook('casalBBBB', ev(), webhookSignature(KEY, 'casalCCCC'))).status, 401)
+    assert.equal((await hook('casalBBBB', ev(), webhookSignature('outra-chave-qualquer-0123456789ab', 'casalBBBB'))).status, 401)
+    assert.equal((await fetch(`${base}/webhooks/pluggy/h/casalBBBB/`, { method: 'POST' })).status, 404)
+    // hid fora do formato
+    assert.equal((await hook('ab', ev(), webhookSignature(KEY, 'ab'))).status, 401)
+    // o segredo da rota do dono nao vale aqui
+    const res = await fetch(`${base}/webhooks/pluggy/h/casalBBBB/${'b'.repeat(64)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-webhook-secret': WH_SECRET },
+      body: JSON.stringify(ev()),
+    })
+    assert.equal(res.status, 401)
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(syncCalls().length, 0)
+  })
+
+  test('assinatura certa sincroniza o item do proprio grupo e grava a evidencia', async () => {
+    seed('item-grp-b-1', 'casalBBBB')
+    const res = await hook('casalBBBB', ev())
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { ok: true })
+    await waitFor(() => syncCalls().length === 1)
+    assert.deepEqual(syncCalls()[0], ['syncItem', 'item-grp-b-1'])
+    assert.equal(db.store.get('bankConnections/item-grp-b-1').lastWebhookEvent, 'item/updated')
+  })
+
+  test('evento de item de outro grupo ou inexistente e ignorado em silencio, sem sincronizar nem gravar', async () => {
+    seed('item-grp-b-1', 'casalCCCC')
+    const other = await hook('casalBBBB', ev())
+    assert.equal(other.status, 200)
+    const missing = await hook('casalBBBB', ev({ itemId: 'item-inexistente-1' }))
+    assert.equal(missing.status, 200)
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(syncCalls().length, 0)
+    assert.equal(db.store.get('bankConnections/item-grp-b-1').lastWebhookEvent, undefined)
+    assert.equal(db.store.has('bankConnections/item-inexistente-1'), false)
+  })
+
+  test('o hid da URL manda no dono: ownerId e clientUserId do corpo nao mudam nada', async () => {
+    seed('item-grp-b-1', 'casalCCCC')
+    await hook('casalBBBB', ev({ ownerId: 'casalCCCC', hid: 'casalCCCC', clientUserId: 'casalCCCC:ele' }))
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(syncCalls().length, 0)
+  })
+
+  test('reenvio do mesmo evento sincroniza uma vez; evento fora da lista e ignorado; corpo invalido e 400', async () => {
+    seed('item-grp-b-1', 'casalBBBB')
+    const body = ev()
+    assert.equal((await hook('casalBBBB', body)).status, 200)
+    assert.equal((await hook('casalBBBB', body)).status, 200)
+    await waitFor(() => syncCalls().length >= 1)
+    await new Promise((r) => setTimeout(r, 50))
+    assert.equal(syncCalls().length, 1)
+
+    const ignored = await hook('casalBBBB', ev({ event: 'item/created' }))
+    assert.deepEqual(await ignored.json(), { ok: true, ignored: true })
+    assert.equal((await hook('casalBBBB', { event: 'item/updated' })).status, 400)
+    assert.equal(syncCalls().length, 1)
+  })
+
+  test('o dono continua com a rota antiga (x-webhook-secret)', async () => {
+    seed('item-grp-b-1', 'casalA')
+    const res = await fetch(`${base}/webhooks/pluggy`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-webhook-secret': WH_SECRET },
+      body: JSON.stringify(ev()),
+    })
+    assert.equal(res.status, 200)
+    await waitFor(() => syncCalls().length === 1)
+  })
+
+  test('a chave e a assinatura nao aparecem no log', async () => {
+    seed('item-grp-b-1', 'casalBBBB')
+    await hook('casalBBBB', ev())
+    await hook('casalBBBB', ev(), 'f'.repeat(64))
+    await waitFor(() => syncCalls().length === 1)
+    const out = logs.join('\n')
+    assert.equal(out.includes(KEY), false)
+    assert.equal(out.includes(webhookSignature(KEY, 'casalBBBB')), false)
   })
 })

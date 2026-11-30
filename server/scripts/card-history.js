@@ -220,6 +220,10 @@ export async function main({
     logError(USAGE)
     return fail(err.message)
   }
+  // As credenciais do ambiente sao do dono (D-07): outro grupo nunca passa por este script.
+  if (env.OWNER_HID && args.hid !== env.OWNER_HID) {
+    return fail('este script usa as credenciais do dono e so aceita o casal do dono (OWNER_HID)')
+  }
   if (args.apply && !args.backup) {
     return fail('--apply exige --backup com um arquivo gerado por export-firestore.js nas ultimas 24 horas')
   }

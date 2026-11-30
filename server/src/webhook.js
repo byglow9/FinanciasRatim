@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 
 // Pecas puras do webhook da Pluggy (REV-06). Nada aqui toca rede, banco ou log.
 
@@ -13,6 +13,9 @@ export const HANDLED_EVENTS = new Set([
 
 // Formato aceito de itemId (a Pluggy usa UUID). Barra, espaco e curtos demais ficam de fora.
 export const ITEM_ID_RE = /^[A-Za-z0-9-]{8,64}$/
+
+// Formato aceito de hid na URL do webhook por grupo (letras, numeros, hifen e sublinhado).
+export const HID_RE = /^[A-Za-z0-9_-]{8,64}$/
 
 const digest = (value) => createHash('sha256').update(value).digest()
 
@@ -55,4 +58,41 @@ export function createSeenEvents(limit = 500) {
       return false
     },
   }
+}
+
+// Webhook por grupo (D-07): a URL leva hid e assinatura HMAC-SHA256(chave, hid) em hexadecimal.
+// A Pluggy nao envia cabecalho, entao a assinatura impossivel de adivinhar na URL e o que autentica.
+export function webhookSignature(key, hid) {
+  return createHmac('sha256', key).update(hid).digest('hex')
+}
+
+// Compara a assinatura recebida com a esperada em tempo constante. `key` pode ser uma lista (janela
+// de rotacao); todas as chaves sao avaliadas. Vazio, nao string ou tamanho errado e sempre falso.
+export function signatureMatches(given, key, hid) {
+  if (typeof given !== 'string' || given.length !== 64 || !/^[0-9a-f]{64}$/.test(given)) return false
+  if (typeof hid !== 'string' || !hid) return false
+  const keys = (Array.isArray(key) ? key : [key]).filter((k) => typeof k === 'string' && k)
+  if (keys.length === 0) return false
+  const givenBytes = Buffer.from(given, 'hex')
+  let matched = false
+  for (const k of keys) {
+    if (timingSafeEqual(givenBytes, Buffer.from(webhookSignature(k, hid), 'hex'))) matched = true
+  }
+  return matched
+}
+
+// URL de webhook do grupo para o connect token, ou nulo quando falta URL publica, chave ou hid valido.
+export function buildWebhookUrl({ publicUrl, key, hid }) {
+  const signingKey = Array.isArray(key) ? key[0] : key
+  if (typeof publicUrl !== 'string' || !publicUrl || typeof signingKey !== 'string' || !signingKey) return null
+  if (typeof hid !== 'string' || !HID_RE.test(hid)) return null
+  let base
+  try {
+    base = new URL(publicUrl)
+  } catch {
+    return null
+  }
+  if (base.protocol !== 'https:' && base.protocol !== 'http:') return null
+  const prefix = `${base.origin}${base.pathname.replace(/\/+$/, '')}`
+  return `${prefix}/webhooks/pluggy/h/${hid}/${webhookSignature(signingKey, hid)}`
 }

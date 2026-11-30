@@ -55,6 +55,16 @@ if (webhookSecrets.length === 0) {
   console.log('[server] webhook da Pluggy ativo em POST /webhooks/pluggy')
 }
 
+// Webhook por grupo (D-07): WEBHOOK_URL_KEY assina a URL de cada grupo e PUBLIC_SERVER_URL e o
+// endereco publico do servidor. Sem as duas, o grupo novo segue so com o polling, sem erro.
+const webhookUrlKey = process.env.WEBHOOK_URL_KEY || undefined
+const publicServerUrl = process.env.PUBLIC_SERVER_URL || undefined
+if (!webhookUrlKey || !publicServerUrl) {
+  console.warn('[server] WEBHOOK_URL_KEY ou PUBLIC_SERVER_URL ausente: grupos novos ficam so com o polling')
+} else {
+  console.log('[server] webhook por grupo ativo em POST /webhooks/pluggy/h/:hid/:sig')
+}
+
 initializeApp({ credential: cert(serviceAccount) })
 const db = getFirestore()
 db.settings({ ignoreUndefinedProperties: true })
@@ -128,6 +138,9 @@ const app = createApp({
   sync,
   origins,
   webhookSecret: webhookSecrets,
+  webhookUrlKey,
+  publicServerUrl,
+  ownerHid,
   features,
   publicRouters,
   trustProxy: trustProxyHops,

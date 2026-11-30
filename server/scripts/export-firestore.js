@@ -65,11 +65,15 @@ function decode(value) {
 }
 
 // Le todas as colecoes de topo (enumeradas por listCollections) e devolve o snapshot.
-export async function exportAll(db) {
+// Com `hid`, so os documentos cujo ownerId e o hid (consulta de igualdade, sem indice novo) e as
+// colecoes que ficam vazias saem do arquivo. Sem `hid` o comportamento e o de sempre (todos os grupos).
+export async function exportAll(db, { hid } = {}) {
+  if (hid !== undefined && (typeof hid !== 'string' || hid === '')) throw new Error('hid invalido para o backup filtrado')
   const collections = {}
   const refs = await db.listCollections()
   for (const col of refs) {
-    const snap = await col.get()
+    const snap = await (hid === undefined ? col : col.where('ownerId', '==', hid)).get()
+    if (hid !== undefined && snap.docs.length === 0) continue
     collections[col.id] = snap.docs.map((doc) => ({
       id: doc.id,
       data: encode(doc.data(), `${col.id}/${doc.id}`),
@@ -128,6 +132,7 @@ function parseArgs(argv) {
   const args = {}
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--out') args.out = argv[++i]
+    else if (argv[i] === '--hid') args.hid = argv[++i]
   }
   return args
 }
@@ -135,12 +140,15 @@ function parseArgs(argv) {
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   if (!args.out) {
-    console.error('Uso: node server/scripts/export-firestore.js --out <caminho.json>  (dentro do repositorio, so em backups/)')
+    console.error('Uso: node server/scripts/export-firestore.js --out <caminho.json> [--hid <id-do-grupo>]  (dentro do repositorio, so em backups/)')
     process.exit(1)
   }
   const target = assertSafeOutPath(args.out)
   const { db, mode, app } = initAdmin()
-  const snapshot = await exportAll(db)
+  if (args.hid === undefined) {
+    console.warn('[script] AVISO: sem --hid o arquivo contem dados de TODOS os grupos; mantenha-o fora do repositorio (so em backups/).')
+  }
+  const snapshot = await exportAll(db, { hid: args.hid })
   fs.mkdirSync(path.dirname(target), { recursive: true })
   fs.writeFileSync(target, JSON.stringify(snapshot), { mode: 0o600 })
   fs.chmodSync(target, 0o600)

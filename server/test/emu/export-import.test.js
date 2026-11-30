@@ -78,6 +78,27 @@ describe('export-firestore', () => {
     assert.deepEqual(settings.data(), { categories: ['Alimentacao', 'Lazer'] })
   })
 
+  test('exportAll com hid leva so os documentos do grupo e omite colecoes vazias', async () => {
+    await resetEmulators()
+    const { db } = admin
+    await db.collection('transactions').doc('a1').set({ ownerId: 'casalAlfa01', amount: 1 })
+    await db.collection('transactions').doc('b1').set({ ownerId: 'casalBeta02', amount: 2 })
+    await db.collection('settings').doc('main').set({ ownerId: 'casalAlfa01', categories: ['A'] })
+    await db.collection('settings').doc('casalBeta02').set({ ownerId: 'casalBeta02' })
+    await db.collection('goals').doc('g1').set({ ownerId: 'casalBeta02' })
+    await db.collection('semDono').doc('x').set({ a: 1 })
+
+    const alfa = await exportAll(db, { hid: 'casalAlfa01' })
+    assert.deepEqual(countsOf(alfa), { settings: 1, transactions: 1 })
+    assert.deepEqual(alfa.collections.transactions.map((d) => d.id), ['a1'])
+    assert.deepEqual(alfa.collections.settings.map((d) => d.id), ['main'])
+    assert.doesNotMatch(JSON.stringify(alfa), /casalBeta02|semDono/)
+
+    const sem = await exportAll(db)
+    assert.deepEqual(countsOf(sem), { goals: 1, semDono: 1, settings: 2, transactions: 2 })
+    await assert.rejects(exportAll(db, { hid: '' }), /hid invalido/)
+  })
+
   test('tipo nao suportado (referencia de documento, GeoPoint) lanca erro claro', async () => {
     await resetEmulators()
     const { db } = admin

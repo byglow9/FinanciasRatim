@@ -20,6 +20,8 @@ import { CalendarPage } from '@/pages/CalendarPage'
 import { CouplePage } from '@/pages/CouplePage'
 import { CardsPage } from '@/pages/CardsPage'
 import { VintemTestPage } from '@/pages/VintemTestPage'
+import { InvitePage } from '@/pages/InvitePage'
+import type { ReactNode } from 'react'
 
 function AnimatedRoutes() {
   const location = useLocation()
@@ -43,28 +45,39 @@ function AnimatedRoutes() {
   )
 }
 
+// Portao de caminho do convite: /convite abre a tela publica FORA do login e dos providers de dados
+// (nenhum Firestore, nenhum escopo de grupo). Qualquer outro caminho segue a arvore normal. Fica de
+// proposito fora do Routes: as guardas exigem exatamente 11 rotas.
+function InviteGate({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation()
+  if (pathname === '/convite') return <InvitePage />
+  return <>{children}</>
+}
+
 function App() {
   return (
     <BrowserRouter>
       <ToastProvider>
         <AuthProvider>
-          <HouseholdProvider>
-            <AreaProvider>
-              <ProtectedRoute>
-                <CycleProvider>
-                  <LimitAlertsProvider>
-                    <VintemProvider>
-                      <LaunchProvider>
-                        <AppShell>
-                          <AnimatedRoutes />
-                        </AppShell>
-                      </LaunchProvider>
-                    </VintemProvider>
-                  </LimitAlertsProvider>
-                </CycleProvider>
-              </ProtectedRoute>
-            </AreaProvider>
-          </HouseholdProvider>
+          <InviteGate>
+            <HouseholdProvider>
+              <AreaProvider>
+                <ProtectedRoute>
+                  <CycleProvider>
+                    <LimitAlertsProvider>
+                      <VintemProvider>
+                        <LaunchProvider>
+                          <AppShell>
+                            <AnimatedRoutes />
+                          </AppShell>
+                        </LaunchProvider>
+                      </VintemProvider>
+                    </LimitAlertsProvider>
+                  </CycleProvider>
+                </ProtectedRoute>
+              </AreaProvider>
+            </HouseholdProvider>
+          </InviteGate>
         </AuthProvider>
       </ToastProvider>
     </BrowserRouter>

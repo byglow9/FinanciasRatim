@@ -584,7 +584,7 @@ Plans:
   2. O dono cria a conta do amigo por convite, e o amigo entra e vê apenas os próprios dados, sem acesso aos do casal
   3. A sincronização e os webhooks do banco funcionam por dono, sem misturar dados de pessoas diferentes
 
-**Plans**: 4/14 plans executed
+**Plans**: 12/14 plans executed
 **UI hint**: yes
 
 Plans:
@@ -600,20 +600,20 @@ Plans:
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 08-05-PLAN.md — Convite e cadastro no servidor: link de uso único, conta, claims, perfil e link do par (D-01 a D-04, D-06, D-09)
-- [ ] 08-06-PLAN.md — Gênero do perfil no push, na IA, na reposição e no cliente, com HouseholdContext (D-04)
+- [x] 08-05-PLAN.md — Convite e cadastro no servidor: link de uso único, conta, claims, perfil e link do par (D-01 a D-04, D-06, D-09)
+- [x] 08-06-PLAN.md — Gênero do perfil no push, na IA, na reposição e no cliente, com HouseholdContext (D-04)
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 08-07-PLAN.md — Modo sozinho na interface: sem seletor Ele/Ela e sem aba Casal (D-05)
-- [ ] 08-08-PLAN.md — Tela pública de convite, cartão de convites nas Configurações e documentação (D-01 a D-04, D-09)
-- [ ] 08-09-PLAN.md — Banco por grupo no servidor: segredos cifrados, resolvedor por dono, sync e webhook por grupo (D-07, D-08)
-- [ ] 08-11-PLAN.md — Política de exclusão de conta por escrito para o portão de decisão (D-10)
+- [x] 08-07-PLAN.md — Modo sozinho na interface: sem seletor Ele/Ela e sem aba Casal (D-05)
+- [x] 08-08-PLAN.md — Tela pública de convite, cartão de convites nas Configurações e documentação (D-01 a D-04, D-09)
+- [x] 08-09-PLAN.md — Banco por grupo no servidor: segredos cifrados, resolvedor por dono, sync e webhook por grupo (D-07, D-08)
+- [x] 08-11-PLAN.md — Política de exclusão de conta por escrito para o portão de decisão (D-10)
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 08-10-PLAN.md — Banco por grupo na interface: credenciais da Pluggy, passo a passo e conectar opcional (D-07, D-08)
-- [ ] 08-12-PLAN.md — Exclusão de conta no servidor, com portão de decisão sem volta, retomável e por escopo (D-10)
+- [x] 08-10-PLAN.md — Banco por grupo na interface: credenciais da Pluggy, passo a passo e conectar opcional (D-07, D-08)
+- [x] 08-12-PLAN.md — Exclusão de conta no servidor, com portão de decisão sem volta, retomável e por escopo (D-10)
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
@@ -636,4 +636,4 @@ Plans:
 | 5. Identidade Coinc, PWA e onboarding | 23/23 | Complete    | 2026-11-24 |
 | 6. Cartão de crédito | 18/20 | In Progress|  |
 | 7. Push e Vintém com IA | 19/19 | Complete (UAT em aberto) | 2026-11-27 |
-| 8. Visão do casal e multiusuário | 4/14 | In Progress|  |
+| 8. Visão do casal e multiusuário | 12/14 | In Progress|  |

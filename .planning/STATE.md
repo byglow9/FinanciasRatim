@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 8
 current_phase_name: Visão do casal e multiusuário
 status: executing
-stopped_at: Completed 08-03-PLAN.md
-last_updated: "2026-11-30T17:38:44.301Z"
+stopped_at: Completed 08-12-PLAN.md
+last_updated: "2026-11-30T20:02:39.331Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 8 execution started
-state_head: e4033c7973680e4bddefe5e84312750b68566364
+state_head: fab213208991ce2f903cc23834bb93e879d83d11
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 179
-  completed_plans: 168
+  completed_plans: 176
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-11-17)
 ## Current Position
 
 Phase: 8 (Visão do casal e multiusuário) — EXECUTING
-Plan: 4 of 14
+Plan: 5 of 14
 Status: Ready to execute
 Last activity: 2026-11-27 — Phase 8 execution started
 Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .planning/phases/07.1-falas-do-oinc-com-qualidade/.continue-here.md
@@ -168,6 +168,7 @@ Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .pl
 | Phase 08 P01 | 25 min | 3 tasks | 7 files |
 | Phase 08 P02 | retomada | 3 tasks | 8 files |
 | Phase 08 P03 | 35min | 3 tasks | 11 files |
+| Phase 08 P12 | 2 sessoes | 4 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -275,6 +276,8 @@ Recent decisions affecting current work:
 - [Phase 08]: 08-01: categoria com limite de um so soma so quem tem limite; o outro aparece no detalhe como sem limite — pergunta aberta 1 da pesquisa, resolvida pelo dono
 - [Phase 8]: 08-02: grupo com household nunca le settings/main; casal legado le o main so quando o dono bate
 - [Phase 8]: [Phase 8] 08-03: servidor le configuracoes por settingsFor; casal legado le 3 documentos (perfil, settings/{hid}, main) e grupo com perfil nunca le o main
+- [Phase 8]: 08-12: o dono aprovou a politica de exclusao recomendada; o compartilhado fica com quem permanece, o ultimo membro apaga tudo, o OWNER_HID nunca sai pela interface
+- [Phase 8]: 08-12: o cenario de exclusao e conferido de novo na execucao do job; sem o par, vira ultimo membro
 
 ### Pending Todos
 
@@ -292,6 +295,7 @@ None yet.
 - 01-02: .env.local ainda rastreado no git; guard de segredos bloqueou git rm --cached .env.local. Rodar manualmente.
 - G-01: window.confirm em src/components/settings/BankConnections.tsx reprova a guarda transversal da 3.1 (test:static sai 1); decisao do dono pendente
 - 06-08: nao publicar antes de npm run test:emu e test:rules; origin/main ja estava em a9897c61 (conferir Railway e a importacao do cartao sem o portao do D-13)
+- 08-12: npm run test:static falha na guarda D-02 (account-delete.js cita fixedExpense); corrigir antes de publicar (08-14)
 
 ### Roadmap Evolution
 
@@ -308,8 +312,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T17:38:44.138Z
-Stopped at: Completed 08-03-PLAN.md
+Last session: 2026-11-30T20:02:39.173Z
+Stopped at: Completed 08-12-PLAN.md
 Resume file: None
 
 ## Pendências humanas abertas (24/11/2026)

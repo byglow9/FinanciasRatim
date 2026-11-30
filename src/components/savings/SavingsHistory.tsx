@@ -1,5 +1,6 @@
 import { ArrowDownLeft, ArrowUpRight } from 'lucide-react'
 import { useArea } from '@/contexts/AreaContext'
+import { useHousehold } from '@/contexts/HouseholdContext'
 import { cn } from '@/lib/utils'
 import type { SavingsTransaction } from '@/types'
 import { dayKeyOf } from '@shared/core/dayKey.js'
@@ -62,6 +63,7 @@ function netText(netCents: number): string {
  */
 export function SavingsHistory({ transactions, onSelect }: SavingsHistoryProps) {
   const { settings } = useArea()
+  const { isSolo } = useHousehold()
 
   if (transactions.length === 0) {
     return <p className="text-base font-bold">Nada neste filtro.</p>
@@ -116,7 +118,7 @@ export function SavingsHistory({ transactions, onSelect }: SavingsHistoryProps) 
                           {t.description}
                         </span>
                         <span className="block truncate text-xs font-normal text-muted-foreground">
-                          {`${kind} · ${personName(t)} · ${when}`}
+                          {isSolo ? `${kind} · ${when}` : `${kind} · ${personName(t)} · ${when}`}
                         </span>
                       </span>
                       <span

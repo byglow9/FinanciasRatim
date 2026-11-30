@@ -58,3 +58,33 @@ test('CouplePage: o exportado redireciona no modo sozinho antes do componente in
   assert.equal((src.match(/useCoupleData\(mode\)/g) ?? []).length, 1)
   assert.match(src, /import \{ Navigate \} from 'react-router-dom'/)
 })
+
+const FORM = 'src/components/savings/SavingsForm.tsx'
+const HISTORY = 'src/components/savings/SavingsHistory.tsx'
+const REPORTS = 'src/pages/ReportsPage.tsx'
+
+test('SavingsForm: sem seletor de pessoa no modo sozinho e o lancamento grava ele', () => {
+  const src = code(FORM)
+  assert.match(src, /useHousehold\(\)/)
+  assert.match(src, /const person: PersonType = isSolo \? 'ele' : personChoice/)
+  // o seletor Responsavel fica dentro de {!isSolo && (
+  const at = src.indexOf('ariaLabel="Responsável"')
+  assert.ok(at > 0, 'seletor Responsavel sumiu do modo casal')
+  assert.ok(src.slice(0, at).lastIndexOf('{!isSolo && (') > src.slice(0, at).lastIndexOf('</Notice>'), 'seletor fora da condicional')
+  assert.match(src, /onSave\(\{[^}]*person,/s)
+})
+
+test('SavingsHistory: sem rotulo de pessoa por linha no modo sozinho', () => {
+  const src = code(HISTORY)
+  assert.match(src, /useHousehold\(\)/)
+  assert.match(src, /isSolo \? `\$\{kind\} · \$\{when\}` : `\$\{kind\} · \$\{personName\(t\)\} · \$\{when\}`/)
+})
+
+test('ReportsPage: sem a comparacao entre pessoas no modo sozinho', () => {
+  const src = code(REPORTS)
+  assert.match(src, /useHousehold\(\)/)
+  assert.match(src, /isSolo \? TABS\.filter\(\(t\) => t\.value !== 'comparacao'\) : TABS/)
+  // o grafico so e montado fora do modo sozinho, e so ha um ponto de montagem
+  assert.match(src, /activeTab === 'comparacao' && !isSolo && \(/)
+  assert.equal((src.match(/<ComparisonBarChart\b/g) ?? []).length, 1)
+})

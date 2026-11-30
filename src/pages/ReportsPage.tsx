@@ -2,6 +2,7 @@ import { useRef, useState, type KeyboardEvent } from 'react'
 import { AlertCircle } from 'lucide-react'
 import { useArea } from '@/contexts/AreaContext'
 import { useCycle } from '@/contexts/CycleContext'
+import { useHousehold } from '@/contexts/HouseholdContext'
 import { useCycleTransactions } from '@/hooks/useCycleTransactions'
 import { useCycleBills } from '@/hooks/useCycleBills'
 import { useCycleSeries } from '@/hooks/useCycleSeries'
@@ -37,17 +38,25 @@ const TABS: { value: ReportTab; label: string }[] = [
 
 // Abas em pílula (variante A do sketch 016): quatro rótulos de 12/700 que cabem a 360px sem
 // quebrar linha. Setas, Home e End movem o foco e ativam a aba.
-function ReportTabs({ value, onChange }: { value: ReportTab; onChange: (tab: ReportTab) => void }) {
+function ReportTabs({
+  tabs,
+  value,
+  onChange,
+}: {
+  tabs: { value: ReportTab; label: string }[]
+  value: ReportTab
+  onChange: (tab: ReportTab) => void
+}) {
   const refs = useRef<(HTMLButtonElement | null)[]>([])
-  const active = TABS.findIndex((t) => t.value === value)
+  const active = tabs.findIndex((t) => t.value === value)
 
   function move(index: number) {
-    onChange(TABS[index].value)
+    onChange(tabs[index].value)
     refs.current[index]?.focus()
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const last = TABS.length - 1
+    const last = tabs.length - 1
     let target: number | null = null
     if (event.key === 'ArrowRight') target = active >= last ? 0 : active + 1
     else if (event.key === 'ArrowLeft') target = active <= 0 ? last : active - 1
@@ -65,7 +74,7 @@ function ReportTabs({ value, onChange }: { value: ReportTab; onChange: (tab: Rep
       onKeyDown={onKeyDown}
       className="flex gap-0.5 rounded-full bg-inset p-0.5"
     >
-      {TABS.map((tab, index) => {
+      {tabs.map((tab, index) => {
         const selected = index === active
         return (
           <button
@@ -136,6 +145,9 @@ export function ReportsPage() {
   const [activeTab, setActiveTab] = useState<ReportTab>('visao-geral')
   const { currentArea, settings } = useArea()
   const { isCurrent } = useCycle()
+  const { isSolo } = useHousehold()
+  // Modo sozinho (D-05): sem a aba que compara duas pessoas.
+  const tabs = isSolo ? TABS.filter((t) => t.value !== 'comparacao') : TABS
 
   const person: PersonType = currentArea === 'porquinho' ? 'ele' : currentArea
   const personName = settings.tabNames[person === 'ele' ? 'area1' : 'area2']
@@ -168,12 +180,12 @@ export function ReportsPage() {
         {label} · {isCurrent ? `ciclo atual, ${range}` : range}
       </p>
 
-      <ReportTabs value={activeTab} onChange={setActiveTab} />
+      <ReportTabs tabs={tabs} value={activeTab} onChange={setActiveTab} />
 
       <div role="tabpanel" id="relatorios-painel" aria-labelledby={`relatorios-aba-${activeTab}`} className="space-y-4">
         {activeTab === 'evolucao' && <MonthlyEvolutionChart person={person} personName={personName} />}
 
-        {activeTab === 'comparacao' && (
+        {activeTab === 'comparacao' && !isSolo && (
           <ComparisonBarChart area1Name={settings.tabNames.area1} area2Name={settings.tabNames.area2} />
         )}
 

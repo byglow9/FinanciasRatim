@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useArea } from '@/contexts/AreaContext'
 import { useAuth } from '@/contexts/AuthContext'
+import { useHousehold } from '@/contexts/HouseholdContext'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -85,13 +86,16 @@ function validate(draft: Draft): Validation {
 export function SavingsForm({ open, onClose, onSave }: SavingsFormProps) {
   const { settings, lastPerson } = useArea()
   const { user } = useAuth()
+  const { isSolo } = useHousehold()
   // Responsável padrão: quem está logada, nunca um "Ele" fixo (WR-09).
   const defaultPerson: PersonType = user?.person ?? lastPerson
 
   const [type, setType] = useState<SavingsType>('deposito')
   const [amount, setAmount] = useState('')
   const [description, setDescription] = useState('')
-  const [person, setPerson] = useState<PersonType>(defaultPerson)
+  const [personChoice, setPerson] = useState<PersonType>(defaultPerson)
+  // Modo sozinho (D-05): sem escolha de pessoa, o lancamento e sempre do slot ele.
+  const person: PersonType = isSolo ? 'ele' : personChoice
   const [date, setDate] = useState('')
   const [errors, setErrors] = useState<FieldErrors>({})
   const [failed, setFailed] = useState(false)
@@ -246,20 +250,22 @@ export function SavingsForm({ open, onClose, onSave }: SavingsFormProps) {
           ) : null}
         </div>
 
-        <div>
-          <p className="text-base font-bold leading-snug">Responsável</p>
-          <div className="mt-1">
-            <SegmentedControl<PersonType>
-              ariaLabel="Responsável"
-              value={person}
-              onChange={setPerson}
-              options={[
-                { value: 'ele', label: settings.tabNames.area1 },
-                { value: 'ela', label: settings.tabNames.area2 },
-              ]}
-            />
+        {!isSolo && (
+          <div>
+            <p className="text-base font-bold leading-snug">Responsável</p>
+            <div className="mt-1">
+              <SegmentedControl<PersonType>
+                ariaLabel="Responsável"
+                value={person}
+                onChange={setPerson}
+                options={[
+                  { value: 'ele', label: settings.tabNames.area1 },
+                  { value: 'ela', label: settings.tabNames.area2 },
+                ]}
+              />
+            </div>
           </div>
-        </div>
+        )}
 
         {failed ? <Notice tone="danger">{SAVE_FAILED}</Notice> : null}
 

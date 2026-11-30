@@ -12,6 +12,7 @@ import { AppearanceCard } from '@/components/settings/AppearanceCard'
 import { BankConnections } from '@/components/settings/BankConnections'
 import { CategoriesCard } from '@/components/settings/CategoriesCard'
 import { CycleIncomeCard } from '@/components/settings/CycleIncomeCard'
+import { DeleteAccountCard } from '@/components/settings/DeleteAccountCard'
 import { InvitesCard } from '@/components/settings/InvitesCard'
 import { NotificationsCard } from '@/components/settings/NotificationsCard'
 import { VintemToneCard } from '@/components/settings/VintemToneCard'
@@ -21,7 +22,7 @@ import { VintemEmpty } from '@/components/vintem/VintemEmpty'
 
 /**
  * Configurações em cartões (UI-SPEC S5 e S6, D-15, CENT-05), com âncoras #ciclo, #categorias,
- * #contas, #bancos, #aparencia, #vintem (tom do Vintém, entre Aparência e Notificações), #notificacoes, #convites (links de cadastro, só para quem pode convidar) e #aplicativo (passos para adicionar à tela inicial, último cartão). Ao entrar com hash a página rola ao cartão e
+ * #contas, #bancos, #aparencia, #vintem (tom do Vintém, entre Aparência e Notificações), #notificacoes, #convites (links de cadastro, só para quem pode convidar) e #aplicativo (passos para adicionar à tela inicial) e #conta (apagar a conta; não aparece para o dono, último cartão). Ao entrar com hash a página rola ao cartão e
  * foca o título. O limite por categoria só se edita aqui, em Categorias (D-21).
  */
 export function SettingsPage() {
@@ -97,6 +98,7 @@ export function SettingsPage() {
       <NotificationsCard />
       <InvitesCard />
       <AppCard />
+      <DeleteAccountCard />
 
       <button
         type="button"

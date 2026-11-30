@@ -8,6 +8,7 @@ import {
   DUPLICATE_WINDOW_DAYS,
 } from '../../shared/core/classify.js'
 import { settingsFor } from './household.js'
+import { asResolver } from './pluggy-pool.js'
 import { ownerHasCard, reconcileCardPayments } from './card-payments.js'
 import { refreshCardAggregates, syncCardSnapshot, syncCardTransactions } from './card-sync.js'
 import {
@@ -381,19 +382,67 @@ export async function syncConnection(db, pluggy, connection, options = {}) {
 const runs = new Map()
 let tail = Promise.resolve()
 
-export function syncAll(db, pluggy, { hid } = {}) {
+// Encadeia fn na MESMA fila do sync (a exclusao de conta usa): nunca roda junto de uma conexao.
+export function runExclusive(fn) {
+  const job = tail.then(fn)
+  tail = job.catch(() => {})
+  return job
+}
+
+// Mensagem fixa gravada na conexao quando o dono dela nao tem credencial da Pluggy.
+export const NO_CREDENTIALS_ERROR = 'Credenciais do banco ausentes'
+
+// Cliente Pluggy do dono da conexao, ou nulo (D-07). Conexao sem dono segue com cliente nulo: o
+// syncConnection recusa antes de usar o cliente e devolve o erro de dono ausente. Falha do
+// resolvedor vale como sem credencial; o erro nunca derruba a rodada dos outros grupos.
+async function clientFor(resolve, connection) {
+  const ownerId = connection?.ownerId
+  if (typeof ownerId !== 'string' || !ownerId) return null
+  try {
+    return (await resolve(ownerId)) ?? null
+  } catch {
+    return null
+  }
+}
+
+// Uma conexao sem cliente nao e erro de servidor (D-08): fica com o erro fixo e a rodada segue.
+async function syncResolved(db, resolve, connection) {
+  const hasOwner = typeof connection.ownerId === 'string' && connection.ownerId
+  const client = await clientFor(resolve, connection)
+  if (client || !hasOwner) return syncConnection(db, client, connection)
+  try {
+    await db
+      .collection(CONNECTIONS)
+      .doc(connection.itemId)
+      .set({ lastSyncAt: Timestamp.now(), lastSyncError: NO_CREDENTIALS_ERROR }, { merge: true })
+  } catch (err) {
+    console.error('[sync] erro fixo nao gravado:', String(err?.code ?? 'erro'))
+  }
+  return {
+    itemId: connection.itemId,
+    person: connection.person,
+    imported: 0,
+    review: 0,
+    ignored: 0,
+    skipped: 'sem-credenciais',
+  }
+}
+
+// O segundo argumento e um cliente Pluggy fixo (chamadas antigas) ou um resolvedor por dono.
+export function syncAll(db, pluggyOrResolver, { hid } = {}) {
   // hid vazio nunca pode virar "todas as conexões": só ausente (agendador) sincroniza tudo.
   if (hid !== undefined && (typeof hid !== 'string' || !hid)) {
     return Promise.reject(new Error('syncAll: hid invalido'))
   }
   const key = hid ?? '*'
   if (!runs.has(key)) {
+    const resolve = asResolver(pluggyOrResolver)
     const job = tail.then(async () => {
       const col = db.collection(CONNECTIONS)
       const snap = await (hid ? col.where('ownerId', '==', hid) : col).get()
       const results = []
       for (const doc of snap.docs) {
-        results.push(await syncConnection(db, pluggy, { itemId: doc.id, ...doc.data() }))
+        results.push(await syncResolved(db, resolve, { itemId: doc.id, ...doc.data() }))
       }
       return results
     })
@@ -409,10 +458,11 @@ export function syncAll(db, pluggy, { hid } = {}) {
 // execucao em andamento mais uma repeticao final (o evento que chegou no meio nao se perde).
 const itemRuns = new Map()
 
-export function syncItem(db, pluggy, itemId) {
+export function syncItem(db, pluggyOrResolver, itemId) {
   if (typeof itemId !== 'string' || !itemId) {
     return Promise.reject(new Error('syncItem: itemId invalido'))
   }
+  const resolve = asResolver(pluggyOrResolver)
   const current = itemRuns.get(itemId)
   if (current) {
     current.again = true
@@ -427,7 +477,7 @@ export function syncItem(db, pluggy, itemId) {
         const job = tail.then(async () => {
           const snap = await db.collection(CONNECTIONS).doc(itemId).get()
           if (!snap.exists) return null
-          return syncConnection(db, pluggy, { itemId, ...snap.data() })
+          return syncResolved(db, resolve, { itemId, ...snap.data() })
         })
         tail = job.catch(() => {})
         result = await job

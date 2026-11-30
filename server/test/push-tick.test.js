@@ -631,7 +631,8 @@ describe('composicao do push no servidor', () => {
     const source = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8')
     assert.match(source, /const sync = withAfterSync\(/)
     assert.match(source, /\n  sync,\n/)
-    assert.match(source, /sync\s*\.syncAll\(db, pluggy\)/)
+    // O agendador agora entrega o resolvedor por dono (08-09); continua chamando o sync envolvido.
+    assert.match(source, /sync\s*\.syncAll\(db, bank\.pluggyFor\)/)
     // Nenhuma chamada direta da funcao sem o gancho.
     assert.doesNotMatch(source, /(?<![.\w])syncAll\(/)
   })

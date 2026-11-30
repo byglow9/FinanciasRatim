@@ -95,7 +95,7 @@ export function createApp({
           if (!snap.exists) return
           // Evidencia de entrega para o dono (D-07): so para item conhecido, por merge.
           await ref.set({ lastWebhookAt: Timestamp.now(), lastWebhookEvent: event }, { merge: true })
-          await sync.syncItem(db, pluggy, itemId)
+          await sync.syncItem(db, resolve, itemId)
           console.log('[webhook]', event, 'item=' + itemId.slice(0, 8))
         } catch (err) {
           console.error('[webhook] falha no processamento:', err?.message ?? err)
@@ -119,7 +119,8 @@ export function createApp({
   const handle = (fn) => (req, res) =>
     fn(req, res).catch((err) => {
       console.error(`[api] ${req.method} ${req.path}:`, err?.message ?? err)
-      res.status(500).json({ error: err?.message ?? 'Erro interno' })
+      // A mensagem crua (SDK, banco) fica so no log; o cliente recebe texto fixo.
+      res.status(500).json({ error: 'Erro interno' })
     })
 
   // Token de curta duração para abrir o widget Pluggy Connect no site.
@@ -191,6 +192,15 @@ export function createApp({
         res.set('Cache-Control', 'no-store').json({ ok: true, configured: true })
       })
     )
+
+    // Remove o banco do grupo por inteiro: itens na Pluggy, conexoes e segredo. Os lancamentos ficam.
+    app.delete(
+      '/api/bank/credentials',
+      bankHandle(async (req, res) => {
+        const { connections } = await bank.clear(req.owner.hid)
+        res.set('Cache-Control', 'no-store').json({ ok: true, connections })
+      })
+    )
   }
 
   // Registra o banco recém-conectado para uma pessoa e já faz a primeira importação.
@@ -202,10 +212,12 @@ export function createApp({
         return res.status(400).json({ error: 'Dados invalidos' })
       }
       const ownerId = req.owner.hid
+      const client = await resolve(ownerId)
+      if (!client) return res.status(409).json({ error: 'Banco nao configurado' })
       const ref = db.collection('bankConnections').doc(itemId)
       const existing = await ref.get()
       if (!existing.exists) {
-        const item = await pluggy.fetchItem(itemId)
+        const item = await client.fetchItem(itemId)
         // Importa só a partir do início do mês atual (horário de Brasília) para
         // não misturar com o histórico que já foi lançado à mão.
         await ref.set({
@@ -224,7 +236,7 @@ export function createApp({
         return res.status(409).json({ error: 'Este banco ja esta conectado na outra aba' })
       }
       const saved = await ref.get()
-      const summary = await sync.syncConnection(db, pluggy, { itemId, ...saved.data() })
+      const summary = await sync.syncConnection(db, client, { itemId, ...saved.data() })
       res.json(summary)
     })
   )
@@ -238,10 +250,14 @@ export function createApp({
       const snap = await ref.get()
       if (!snap.exists) return res.status(404).json({ error: 'Conexao nao encontrada' })
       if (snap.data().ownerId !== req.owner.hid) return res.status(403).json({ error: 'Sem acesso' })
-      try {
-        await pluggy.deleteItem(itemId)
-      } catch (err) {
-        console.warn(`[api] nao foi possivel remover o item ${itemId} na Pluggy:`, err?.message)
+      // Sem credencial do grupo a chamada a Pluggy e pulada, mas o documento da conexao sai.
+      const client = await resolve(req.owner.hid)
+      if (client) {
+        try {
+          await client.deleteItem(itemId)
+        } catch (err) {
+          console.warn(`[api] nao foi possivel remover o item ${itemId} na Pluggy:`, err?.message)
+        }
       }
       await ref.delete()
       res.json({ ok: true })
@@ -258,7 +274,8 @@ export function createApp({
   app.post(
     '/api/sync',
     handle(async (req, res) => {
-      res.json({ results: await sync.syncAll(db, pluggy, { hid: req.owner.hid }) })
+      // Cada conexao sincroniza com o cliente do proprio dono; sem credencial vira erro fixo na conexao.
+      res.json({ results: await sync.syncAll(db, resolve, { hid: req.owner.hid }) })
     })
   )
 

@@ -8,7 +8,9 @@ import { createAiFeature } from './ai/index.js'
 import { parseOrigins } from './auth.js'
 import { createInviteService, createInvitesRouter } from './invites.js'
 import { createLimiter } from './limiter.js'
+import { createPluggyPool } from './pluggy-pool.js'
 import { createPublicInviteRouter } from './public-routes.js'
+import { parseKey } from './secrets.js'
 import { withAfterSync } from './push/after-sync.js'
 import { createPushFeature } from './push/index.js'
 import { cleanExistingDescriptions, syncAll, syncConnection, syncItem } from './sync.js'
@@ -57,6 +59,36 @@ initializeApp({ credential: cert(serviceAccount) })
 const db = getFirestore()
 db.settings({ ignoreUndefinedProperties: true })
 
+// Credenciais da Pluggy por grupo (D-07): cifradas com SECRETS_KEY (32 bytes em base64);
+// SECRETS_KEY_PREVIOUS cobre a janela de rotacao. Chave ausente ou invalida desliga so essa funcao:
+// o servidor sobe e o dono segue com o cliente do ambiente. Nunca imprime o valor da chave.
+const secretKeys = []
+const currentKey = parseKey(process.env.SECRETS_KEY)
+if (currentKey) {
+  secretKeys.push(currentKey)
+  if (process.env.SECRETS_KEY_PREVIOUS) {
+    const previousKey = parseKey(process.env.SECRETS_KEY_PREVIOUS)
+    if (previousKey) secretKeys.push(previousKey)
+    else console.warn('[server] SECRETS_KEY_PREVIOUS invalida: ignorada')
+  }
+  console.log('[server] credenciais da Pluggy por grupo ativas')
+} else {
+  console.warn(
+    process.env.SECRETS_KEY
+      ? '[server] SECRETS_KEY invalida (esperado 32 bytes em base64): credenciais por grupo desativadas'
+      : '[server] SECRETS_KEY ausente: credenciais por grupo desativadas (so o dono usa o banco)'
+  )
+}
+// O cliente do ambiente atende so o OWNER_HID; os demais grupos usam o proprio segredo ou nenhum.
+const bank = createPluggyPool({
+  db,
+  ownerHid,
+  ownerClient: pluggy,
+  keys: secretKeys,
+  createClient: (cfg) => new PluggyClient(cfg),
+  limiter: createLimiter({ max: 5, windowMs: 10 * 60_000 }),
+})
+
 // Trilhas montadas depois do requireOwner (push agora; IA e avisos de limite entram aqui).
 const push = createPushFeature({ db, messaging: getMessaging() })
 const features = [push, createAiFeature({ db })]
@@ -91,7 +123,8 @@ const sync = withAfterSync(
 const app = createApp({
   verifyToken: (token) => getAuth().verifyIdToken(token),
   db,
-  pluggy,
+  pluggyFor: bank.pluggyFor,
+  bank,
   sync,
   origins,
   webhookSecret: webhookSecrets,
@@ -109,7 +142,7 @@ const hours = Number(process.env.SYNC_INTERVAL_HOURS ?? 6)
 if (hours > 0) {
   const run = () =>
     sync
-      .syncAll(db, pluggy)
+      .syncAll(db, bank.pluggyFor)
       .then((r) => console.log('[sync] agendada:', JSON.stringify(r)))
       .catch((err) => console.error('[sync] agendada falhou:', err?.message ?? err))
   setTimeout(run, 30_000)

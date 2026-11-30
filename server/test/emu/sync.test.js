@@ -476,6 +476,108 @@ describe('sync com dono', () => {
     assert.equal(JSON.stringify(conn).includes(texto), false)
   })
 
+  test('credenciais por dono: cada conexao sincroniza com o cliente do proprio dono (agendador e hid)', async () => {
+    await seedConnection('itemA', HID_A)
+    await seedConnection('itemB', HID_B)
+    const used = []
+    const clientA = fakePluggy({ itemA: [bankTx('txA1', 'RESTAURANTE SABOR')] }, { onFetchItem: (id) => used.push(['A', id]) })
+    const clientB = fakePluggy({ itemB: [bankTx('txB1', 'LANCHONETE OUTRO')] }, { onFetchItem: (id) => used.push(['B', id]) })
+    const clients = { [HID_A]: clientA, [HID_B]: clientB }
+    const resolver = async (hid) => clients[hid] ?? null
+
+    const results = await syncAll(db, resolver)
+    assert.equal(results.length, 2)
+    assert.deepEqual(used.sort(), [['A', 'itemA'], ['B', 'itemB']])
+    assert.equal((await db.collection('bankImports').doc('txB1').get()).data().ownerId, HID_B)
+
+    used.length = 0
+    await syncAll(db, resolver, { hid: HID_B })
+    assert.deepEqual(used, [['B', 'itemB']])
+    used.length = 0
+    await syncItem(db, resolver, 'itemA')
+    assert.deepEqual(used, [['A', 'itemA']])
+  })
+
+  test('conexao sem credencial vira erro fixo e a rodada dos outros grupos segue', async () => {
+    await seedConnection('itemA', HID_A)
+    await seedConnection('itemB', HID_B)
+    const clientA = fakePluggy({ itemA: [bankTx('txA1', 'RESTAURANTE SABOR')] })
+    // o grupo B nao tem credencial: o resolvedor devolve nulo (ou ate lanca) e NUNCA o cliente do A
+    for (const behavior of ['nulo', 'lanca']) {
+      await resetEmulators()
+      await seedConnection('itemA', HID_A)
+      await seedConnection('itemB', HID_B)
+      const resolver = async (hid) => {
+        if (hid === HID_A) return clientA
+        if (behavior === 'lanca') throw new Error('segredo ilegivel')
+        return null
+      }
+      const results = await syncAll(db, resolver)
+      assert.equal(results.length, 2)
+      const a = results.find((r) => r.itemId === 'itemA')
+      const b = results.find((r) => r.itemId === 'itemB')
+      assert.equal(a.imported, 1)
+      assert.equal(b.skipped, 'sem-credenciais')
+      assert.equal(b.imported, 0)
+      assert.equal(b.error, undefined)
+      const conn = (await db.collection('bankConnections').doc('itemB').get()).data()
+      assert.equal(conn.lastSyncError, 'Credenciais do banco ausentes')
+      assert.ok(conn.lastSyncAt)
+      assert.equal(await countOf('bankImports'), 1)
+      assert.equal((await db.collection('bankConnections').doc('itemA').get()).data().lastSyncError, null)
+    }
+  })
+
+  test('syncItem sem credencial grava o erro fixo, devolve o resumo e nao lanca', async () => {
+    await seedConnection('itemB', HID_B)
+    const summary = await syncItem(db, async () => null, 'itemB')
+    assert.equal(summary.skipped, 'sem-credenciais')
+    const conn = (await db.collection('bankConnections').doc('itemB').get()).data()
+    assert.equal(conn.lastSyncError, 'Credenciais do banco ausentes')
+    assert.equal(await countOf('bankImports'), 0)
+  })
+
+  test('conexao sem dono segue com o erro de dono ausente mesmo com resolvedor', async () => {
+    await seedConnection('item-sem-dono', null)
+    const [r] = await syncAll(db, async () => fakePluggy({}))
+    assert.match(r.error, /sem dono/)
+    assert.equal(r.skipped, undefined)
+  })
+
+  test('runExclusive entra na mesma fila: nunca roda junto de uma conexao em andamento', async () => {
+    await seedConnection('itemA', HID_A)
+    const order = []
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    const pluggy = fakePluggy(
+      { itemA: [bankTx('txA1', 'RESTAURANTE SABOR')] },
+      {
+        onFetchItem: async () => {
+          order.push('sync-inicio')
+          await gate
+          order.push('sync-fim')
+        },
+      }
+    )
+    const run = syncAll(db, pluggy)
+    await waitFor(() => order.includes('sync-inicio'))
+    const exclusive = syncModule.runExclusive(async () => {
+      order.push('exclusivo')
+      return 'ok'
+    })
+    await new Promise((r) => setTimeout(r, 50))
+    assert.deepEqual(order, ['sync-inicio'], 'o exclusivo espera a conexao terminar')
+    release()
+    assert.equal(await exclusive, 'ok')
+    await run
+    assert.deepEqual(order, ['sync-inicio', 'sync-fim', 'exclusivo'])
+    // uma falha da funcao nao trava a fila
+    await assert.rejects(syncModule.runExclusive(async () => { throw new Error('x') }), /x/)
+    assert.equal(await syncModule.runExclusive(async () => 'depois'), 'depois')
+  })
+
   test('syncItem: itemId vazio ou nao string rejeita citando itemId', async () => {
     const pluggy = fakePluggy({})
     await assert.rejects(syncItem(db, pluggy, ''), /itemId/)

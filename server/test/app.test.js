@@ -593,11 +593,21 @@ describe('credenciais da Pluggy por grupo (D-07)', () => {
       return { accessToken: 'token-do-dono' }
     },
   })
+  let failFetch
+  let resolvers
   const createClient = ({ clientId }) => ({
     async createConnectToken(itemId, options) {
       if (rejectNext) throw Object.assign(new Error(`falha ${SECRET_B}`), { response: { statusCode: 401 } })
       calls.push([clientId, itemId, options])
       return { accessToken: `token-de-${clientId}` }
+    },
+    async fetchItem(itemId) {
+      if (failFetch) throw new Error(`detalhe interno com ${SECRET_B}`)
+      calls.push(['fetchItem', clientId, itemId])
+      return { id: itemId, status: 'UPDATED', connector: { name: 'Banco B', imageUrl: null } }
+    },
+    async deleteItem(itemId) {
+      calls.push(['deleteItem', clientId, itemId])
     },
   })
 
@@ -616,7 +626,18 @@ describe('credenciais da Pluggy por grupo (D-07)', () => {
       pluggy: undefined,
       pluggyFor: pool.pluggyFor,
       bank: pool,
-      sync: fakeSync(calls),
+      sync: {
+        ...fakeSync(calls),
+        async syncAll(_db, resolver, opts) {
+          resolvers.push(resolver)
+          calls.push(['syncAll', opts])
+          return []
+        },
+        async syncConnection(_db, client, connection) {
+          calls.push(['syncConnection', connection.itemId, await client.fetchItem(connection.itemId)])
+          return { itemId: connection.itemId, person: connection.person, imported: 0 }
+        },
+      },
       origins: [ORIGIN],
       now: () => NOW,
     })
@@ -629,6 +650,8 @@ describe('credenciais da Pluggy por grupo (D-07)', () => {
   beforeEach(async () => {
     db = createFakeFirestore()
     calls = []
+    resolvers = []
+    failFetch = false
     rejectNext = false
     logs = []
     for (const level of ['log', 'warn', 'error']) {
@@ -771,5 +794,81 @@ describe('credenciais da Pluggy por grupo (D-07)', () => {
     assert.equal(everything.includes(ID_B), false)
     assert.equal(everything.includes(KEY.toString('base64')), false)
     assert.ok(responses[3].startsWith('400 '))
+  })
+
+  test('conectar banco, sincronizar e remover usam o cliente do grupo; sem credencial responde 409', async () => {
+    const none = await call('/api/connections', { method: 'POST', token: 'tok-c', body: { person: 'ele', itemId: 'item-c-1' } })
+    assert.equal(none.status, 409)
+    assert.deepEqual(await none.json(), { error: 'Banco nao configurado' })
+    assert.equal(db.store.has('bankConnections/item-c-1'), false)
+
+    await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    const ok = await call('/api/connections', { method: 'POST', token: 'tok-outro', body: { person: 'ele', itemId: 'item-b-1' } })
+    assert.equal(ok.status, 200)
+    assert.deepEqual(calls.find((c) => c[0] === 'fetchItem'), ['fetchItem', ID_B, 'item-b-1'])
+    assert.equal(db.store.get('bankConnections/item-b-1').ownerId, 'casalB')
+
+    await call('/api/sync', { method: 'POST', token: 'tok-outro' })
+    assert.deepEqual(calls.find((c) => c[0] === 'syncAll')[1], { hid: 'casalB' })
+    // o resolvedor entregue ao sync devolve o cliente de cada dono e nulo a quem nao tem credencial
+    const resolver = resolvers[0]
+    assert.equal((await resolver('casalB')) !== null, true)
+    assert.equal(await resolver('casalC'), null)
+    assert.equal(typeof (await resolver('casalA')).createConnectToken, 'function')
+
+    const del = await call('/api/connections/item-b-1', { method: 'DELETE', token: 'tok-outro' })
+    assert.equal(del.status, 200)
+    assert.deepEqual(calls.find((c) => c[0] === 'deleteItem'), ['deleteItem', ID_B, 'item-b-1'])
+  })
+
+  test('remover conexao de grupo sem credencial pula a Pluggy e apaga o documento', async () => {
+    db.store.set('bankConnections/item-c-1', { ownerId: 'casalC', person: 'ele' })
+    const del = await call('/api/connections/item-c-1', { method: 'DELETE', token: 'tok-c' })
+    assert.equal(del.status, 200)
+    assert.equal(db.store.has('bankConnections/item-c-1'), false)
+    assert.equal(calls.some((c) => c[0] === 'deleteItem'), false)
+  })
+
+  test('DELETE /api/bank/credentials apaga itens, conexoes e segredo e preserva os lancamentos', async () => {
+    await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    db.store.set('bankConnections/item-b-1', { ownerId: 'casalB', person: 'ele' })
+    db.store.set('bankConnections/item-b-2', { ownerId: 'casalB', person: 'ela' })
+    db.store.set('bankConnections/item-a-1', { ownerId: 'casalA', person: 'ele' })
+    db.store.set('transactions/bank_t1', { ownerId: 'casalB', amount: 10 })
+    db.store.set('bankImports/t1', { ownerId: 'casalB' })
+
+    const res = await call('/api/bank/credentials', { method: 'DELETE', token: 'tok-outro' })
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { ok: true, connections: 2 })
+    assert.deepEqual(
+      calls.filter((c) => c[0] === 'deleteItem').map((c) => c[2]).sort(),
+      ['item-b-1', 'item-b-2']
+    )
+    assert.equal(db.store.has('householdSecrets/casalB'), false)
+    assert.equal(db.store.has('bankConnections/item-b-1'), false)
+    assert.equal(db.store.has('bankConnections/item-b-2'), false)
+    assert.ok(db.store.has('bankConnections/item-a-1'))
+    assert.ok(db.store.has('transactions/bank_t1'))
+    assert.ok(db.store.has('bankImports/t1'))
+
+    const status = await call('/api/bank/credentials', { token: 'tok-outro' })
+    assert.deepEqual(await status.json(), { configured: false, source: 'nenhuma', updatedAt: null })
+    const again = await call('/api/connect-token', { method: 'POST', token: 'tok-outro', body: { person: 'ele' } })
+    assert.equal(again.status, 409)
+  })
+
+  test('o dono nao apaga o banco pelo DELETE de credenciais', async () => {
+    db.store.set('bankConnections/item-a-1', { ownerId: 'casalA', person: 'ele' })
+    const res = await call('/api/bank/credentials', { method: 'DELETE', token: 'tok-ele' })
+    assert.equal(res.status, 400)
+    assert.ok(db.store.has('bankConnections/item-a-1'))
+  })
+
+  test('o erro 500 nao devolve a mensagem crua nem o segredo', async () => {
+    await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    failFetch = true
+    const res = await call('/api/connections', { method: 'POST', token: 'tok-outro', body: { person: 'ele', itemId: 'item-b-9' } })
+    assert.equal(res.status, 500)
+    assert.deepEqual(await res.json(), { error: 'Erro interno' })
   })
 })

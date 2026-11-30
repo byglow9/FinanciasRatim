@@ -121,6 +121,7 @@ features.push(
     auth: getAuth(),
     verifyToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked === true),
     pluggyFor: bank.pluggyFor,
+    forgetPluggy: bank.forget,
     runExclusive,
     ownerHid,
   })

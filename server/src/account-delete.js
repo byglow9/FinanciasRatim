@@ -74,18 +74,20 @@ const codeOf = (err) => String(err?.code ?? err?.response?.statusCode ?? 'erro')
 const isNotFound = (err) => err?.code === 5 || err?.code === 'not-found' || err?.code === 'auth/user-not-found'
 const isGoneOnPluggy = (err) => Number(err?.response?.statusCode ?? err?.status ?? err?.code) === 404
 
-// createAccountService({ db, auth, pluggyFor, runExclusive, now, ownerHid, verifyToken }) ->
+// createAccountService({ db, auth, pluggyFor, forgetPluggy, runExclusive, now, ownerHid }) ->
 //   { scenarioFor, request, kick, kickSweep, resumePending, whenIdle }
 export function createAccountService({
   db,
   auth,
   pluggyFor,
+  forgetPluggy,
   runExclusive,
   now = () => new Date(),
   ownerHid,
 }) {
   if (typeof ownerHid !== 'string' || ownerHid.length === 0) throw new Error('ownerHid obrigatorio')
   if (typeof runExclusive !== 'function') throw new Error('runExclusive obrigatorio')
+  if (typeof forgetPluggy !== 'function') throw new Error('forgetPluggy obrigatorio')
   const inflight = new Map()
   const ctrlRef = (uid) => db.collection(COL.accountDeletions).doc(uid)
 
@@ -128,6 +130,16 @@ export function createAccountService({
   async function deleteOwnedDoc(name, hid) {
     const snap = await db.collection(name).doc(hid).get()
     if (snap.exists && snap.data()?.ownerId === hid) await db.collection(name).doc(hid).delete()
+  }
+
+  // Credenciais do banco: apaga o segredo e descarta o cliente em memoria, mesmo se a exclusao
+  // falhar (ela pode ter valido no servidor) ou se o documento ja tiver saido numa tentativa anterior.
+  async function deleteSecrets(hid) {
+    try {
+      await deleteOwnedDoc(COL.householdSecrets, hid)
+    } finally {
+      forgetPluggy(hid)
+    }
   }
 
   // Perfil bruto (com uid dos membros); o normalizado do shared nao expoe o uid.
@@ -258,7 +270,7 @@ export function createAccountService({
 
   async function wipeProfile(ctx) {
     if (ctx.scenario === SCENARIO.LAST) {
-      await deleteOwnedDoc(COL.householdSecrets, ctx.hid)
+      await deleteSecrets(ctx.hid)
       await deleteOwnedDoc(COL.settings, ctx.hid)
       // convites do grupo: o campo hid (convite de grupo ganha o hid ao ser usado; o de par nasce com ele)
       await wipeQuery(
@@ -285,7 +297,7 @@ export function createAccountService({
     await cancelOwnInvites(ctx)
     // credenciais do banco ficam so se o par ainda tem conexao
     const left = await scopedQuery(COL.bankConnections, ctx.hid).limit(1).get()
-    if (left.empty) await deleteOwnedDoc(COL.householdSecrets, ctx.hid)
+    if (left.empty) await deleteSecrets(ctx.hid)
   }
 
   async function deleteAuth(uid) {
@@ -490,8 +502,8 @@ export function createAccountRouter({ service, verifyToken, ownerHid, now = () =
 const targetShape = (hid, person) => typeof hid === 'string' && HID_RE.test(hid) && PEOPLE.includes(person)
 
 // Feature para o index.js: router em /api/account, retomada na subida e a cada 10 minutos.
-export function createAccountFeature({ db, auth, verifyToken, pluggyFor, runExclusive, now, ownerHid }) {
-  const service = createAccountService({ db, auth, pluggyFor, runExclusive, now, ownerHid })
+export function createAccountFeature({ db, auth, verifyToken, pluggyFor, forgetPluggy, runExclusive, now, ownerHid }) {
+  const service = createAccountService({ db, auth, pluggyFor, forgetPluggy, runExclusive, now, ownerHid })
   const router = createAccountRouter({ service, verifyToken, ownerHid, now })
   const resumePending = () =>
     service.resumePending().catch((err) => console.error('[account] retomada:', codeOf(err)))

@@ -52,6 +52,8 @@ export function createPluggyPool({
   // hid -> { client, updatedAt }; o SDK guarda a chave de API na instancia, entao reaproveitar poupa
   // uma troca de credenciais por rodada. Invalidado ao trocar ou apagar o segredo.
   const cache = new Map()
+  // hid -> quantas vezes foi esquecido; uma leitura que comecou antes nao volta para o cache
+  const forgotten = new Map()
   const isOwner = (hid) => Boolean(ownerHid) && hid === ownerHid
 
   async function entryFor(hid) {
@@ -59,6 +61,7 @@ export function createPluggyPool({
     const cached = cache.get(hid)
     if (cached) return cached
     if (keyList.length === 0) return null
+    const generation = forgotten.get(hid) ?? 0
     try {
       const snap = await db.collection(SECRETS).doc(hid).get()
       if (!snap.exists) return null
@@ -66,12 +69,19 @@ export function createPluggyPool({
       if (doc.ownerId !== hid) return null
       const { clientId, clientSecret } = open(keyList, hid, doc)
       const entry = { client: createClient({ clientId, clientSecret }), updatedAt: toIso(doc.updatedAt) }
+      if ((forgotten.get(hid) ?? 0) !== generation) return null
       cache.set(hid, entry)
       return entry
     } catch {
       // sem chave, documento adulterado ou leitura falha: nunca cai no cliente do dono
       return null
     }
+  }
+
+  // Descarta o cliente em memoria do grupo. Chamar sempre que o segredo for apagado.
+  function forget(hid) {
+    forgotten.set(hid, (forgotten.get(hid) ?? 0) + 1)
+    cache.delete(hid)
   }
 
   // Cliente Pluggy do grupo, ou NULO. So o dono recebe o cliente do ambiente.
@@ -139,9 +149,9 @@ export function createPluggyPool({
       await db.collection(CONNECTIONS).doc(doc.id).delete()
     }
     await db.collection(SECRETS).doc(hid).delete()
-    cache.delete(hid)
+    forget(hid)
     return { connections: snap.docs.length, itemsRemoved }
   }
 
-  return { pluggyFor, status, save, clear, enabled: keyList.length > 0 }
+  return { pluggyFor, status, save, clear, forget, enabled: keyList.length > 0 }
 }

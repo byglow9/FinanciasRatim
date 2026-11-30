@@ -2,9 +2,12 @@
 // Rodar: npm run test:emu. Nunca contra producao: o resetEmulators so fala com o emulador.
 import { test, describe, before, after, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { initAdmin } from '../../scripts/lib/admin.js'
 import { createApp } from '../../src/app.js'
 import { ACCOUNT_COLLECTIONS, createAccountFeature } from '../../src/account-delete.js'
+import { createPluggyPool } from '../../src/pluggy-pool.js'
+import { seal } from '../../src/secrets.js'
 import { runExclusive } from '../../src/sync.js'
 import { emulatorHosts, resetEmulators } from './_helpers.js'
 
@@ -59,6 +62,7 @@ async function startServer() {
     auth: admin.auth,
     verifyToken,
     pluggyFor: async () => fakePluggy,
+    forgetPluggy: () => {},
     runExclusive,
     now,
     ownerHid: OWNER_HID,
@@ -366,6 +370,38 @@ describe('exclusao de conta no emulador', () => {
       assert.deepEqual([...only(await snapshotAll(), HID_B)], [...beforeB])
     })
 
+    // Pool de verdade: o cliente ja estava em memoria quando a exclusao apagou o segredo.
+    for (const [label, persons, leaving] of [
+      ['ultimo membro', ['ele'], 'ele'],
+      ['par sem conexao', ['ele', 'ela'], 'ela'],
+    ]) {
+      test(`${label}: o cliente Pluggy em cache sai junto com as credenciais`, async () => {
+        const a = await seedGroup(HID_A, persons, { withConnections: [leaving] })
+        const key = randomBytes(32)
+        const sealed = seal(key, HID_A, { clientId: 'client-id-do-grupo-A', clientSecret: 'segredo-do-grupo-A' })
+        await admin.db.collection('householdSecrets').doc(HID_A).set({ ownerId: HID_A, ...sealed })
+        const pool = createPluggyPool({ db: admin.db, ownerHid: OWNER_HID, keys: [key], createClient: () => fakePluggy })
+        assert.equal(await pool.pluggyFor(HID_A), fakePluggy)
+        const real = createAccountFeature({
+          db: admin.db,
+          auth: admin.auth,
+          verifyToken,
+          pluggyFor: pool.pluggyFor,
+          forgetPluggy: pool.forget,
+          runExclusive,
+          now,
+          ownerHid: OWNER_HID,
+        })
+        const who = { uid: a.uid(leaving), hid: HID_A, person: leaving }
+        const { scenario } = await real.service.scenarioFor(who)
+        await real.service.request({ ...who, scenario })
+        await real.service.kick(who.uid)
+        assert.equal((await get('householdSecrets', HID_A)).exists, false)
+        assert.equal(await pool.pluggyFor(HID_A), null)
+        assert.equal((await pool.status(HID_A)).configured, false)
+      })
+    }
+
     test('GET /api/account: cenario por pessoa, dono e grupo sem perfil bloqueados', async () => {
       const a = await seedGroup(HID_A, ['ele', 'ela'])
       const solo = await seedGroup(HID_B, ['ele'])
@@ -455,6 +491,7 @@ describe('exclusao de conta no emulador', () => {
         auth: admin.auth,
         verifyToken,
         pluggyFor: async () => fakePluggy,
+        forgetPluggy: () => {},
         runExclusive,
         now,
         ownerHid: OWNER_HID,

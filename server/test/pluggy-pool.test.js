@@ -239,6 +239,47 @@ describe('createPluggyPool', () => {
     await assert.rejects(pool.clear(OWNER), { code: 'invalid-input' })
     assert.ok(db.store.has('bankConnections/item-a1'))
   })
+
+  test('forget: segredo apagado por fora deixa de valer', async () => {
+    const pool = make()
+    await pool.save('grp_b', { clientId: ID_B, clientSecret: SECRET_B })
+    db.store.delete('householdSecrets/grp_b')
+    pool.forget('grp_b')
+    assert.equal(await pool.pluggyFor('grp_b'), null)
+    assert.deepEqual(await pool.status('grp_b'), { configured: false, source: 'nenhuma', updatedAt: null })
+  })
+
+  test('forget durante a leitura do segredo: a leitura antiga nao volta para o cache', async () => {
+    await make().save('grp_b', { clientId: ID_B, clientSecret: SECRET_B })
+    let release
+    const gate = new Promise((resolve) => {
+      release = resolve
+    })
+    // a primeira leitura ja pegou o documento, mas so responde depois do forget
+    let held = true
+    const slow = {
+      collection: (name) => ({
+        doc: (id) => ({
+          get: async () => {
+            const snap = await db.collection(name).doc(id).get()
+            if (held) {
+              held = false
+              await gate
+            }
+            return snap
+          },
+        }),
+      }),
+    }
+    const pool = make({ db: slow })
+    const pending = pool.pluggyFor('grp_b')
+    await new Promise((resolve) => setImmediate(resolve))
+    db.store.delete('householdSecrets/grp_b')
+    pool.forget('grp_b')
+    release()
+    await pending
+    assert.equal(await pool.pluggyFor('grp_b'), null)
+  })
 })
 
 describe('asResolver', () => {

@@ -61,6 +61,7 @@ describe('rota de exclusao de conta', () => {
       db,
       auth: {},
       pluggyFor: async () => null,
+      forgetPluggy: () => {},
       // o job nao roda aqui (nao ha batch no Firestore falso): so conta os pedidos de execucao
       runExclusive: async (fn) => {
         jobs.push(fn)
@@ -187,6 +188,7 @@ describe('rota de exclusao de conta', () => {
       },
       auth: {},
       pluggyFor: async () => null,
+      forgetPluggy: () => {},
       runExclusive: async () => {},
       ownerHid: OWNER_HID,
     })

@@ -159,6 +159,10 @@ const all = fs
 // gravacao para guardar, e o servidor decide o dono pelo token.
 const usesFirestore = (name) =>
   /from 'firebase\/firestore'/.test(fs.readFileSync(path.join(SERVICES_DIR, `${name}.service.ts`), 'utf8'))
+// Services que so leem um documento fixo do proprio grupo (households/{hid}, Fase 8): nao ha consulta
+// nem gravacao para guardar, e a guarda exige que nao exista nenhuma escrita.
+const READ_ONLY = new Set(['household'])
+const WRITE_VERBS = /(?<![\w.])(addDoc|setDoc|updateDoc|deleteDoc|runTransaction|writeBatch)\(|transaction\.set\(/
 const only = process.env.ONLY
   ? process.env.ONLY.split(',').map((s) => s.trim()).filter(Boolean)
   : null
@@ -168,7 +172,7 @@ test('ONLY referencia services que existem e a selecao nao e vazia', () => {
   assert.ok(selected.length > 0, 'nenhum service selecionado')
   for (const name of selected) assert.ok(all.includes(name), `service inexistente: ${name}`)
   if (!only) {
-    assert.equal(all.filter(usesFirestore).length, 13, 'esperados 13 services com Firestore')
+    assert.equal(all.filter(usesFirestore).length, 14, 'esperados 14 services com Firestore')
   }
 })
 
@@ -179,6 +183,11 @@ for (const name of selected) {
     if (!usesFirestore(name)) {
       assert.equal(checks, 0, `${name}: service sem Firestore nao deve ter consulta ou gravacao`)
       assert.match(source, /Authorization/, `${name}: service sem Firestore deve falar com o servidor pelo ID token`)
+      return
+    }
+    if (READ_ONLY.has(name)) {
+      assert.ok(!WRITE_VERBS.test(sanitize(source)), `${name}: service somente leitura nao pode escrever`)
+      assert.deepEqual(problems, [])
       return
     }
     assert.ok(checks > 0, `${name}: 0 verificacoes executadas`)

@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
 import { AuthProvider } from '@/contexts/AuthContext'
+import { HouseholdProvider } from '@/contexts/HouseholdContext'
 import { AreaProvider } from '@/contexts/AreaContext'
 import { CycleProvider } from '@/contexts/CycleContext'
 import { LimitAlertsProvider } from '@/contexts/LimitAlertsContext'
@@ -47,21 +48,23 @@ function App() {
     <BrowserRouter>
       <ToastProvider>
         <AuthProvider>
-          <AreaProvider>
-            <ProtectedRoute>
-              <CycleProvider>
-                <LimitAlertsProvider>
-                  <VintemProvider>
-                    <LaunchProvider>
-                      <AppShell>
-                        <AnimatedRoutes />
-                      </AppShell>
-                    </LaunchProvider>
-                  </VintemProvider>
-                </LimitAlertsProvider>
-              </CycleProvider>
-            </ProtectedRoute>
-          </AreaProvider>
+          <HouseholdProvider>
+            <AreaProvider>
+              <ProtectedRoute>
+                <CycleProvider>
+                  <LimitAlertsProvider>
+                    <VintemProvider>
+                      <LaunchProvider>
+                        <AppShell>
+                          <AnimatedRoutes />
+                        </AppShell>
+                      </LaunchProvider>
+                    </VintemProvider>
+                  </LimitAlertsProvider>
+                </CycleProvider>
+              </ProtectedRoute>
+            </AreaProvider>
+          </HouseholdProvider>
         </AuthProvider>
       </ToastProvider>
     </BrowserRouter>

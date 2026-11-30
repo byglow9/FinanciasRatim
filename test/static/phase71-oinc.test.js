@@ -353,6 +353,8 @@ function runProvider({ tone = 'sem-filtro', answer = null } = {}) {
       }),
     },
     './AuthContext': { useAuth: () => ({ user: { person: 'ele' } }) },
+    // Casal legado (sem perfil): o genero segue a area, como antes da fase 8.
+    './HouseholdContext': { useHousehold: () => ({ genderOf: (person) => oincSelect.genderOf(person) }) },
     './CycleContext': {
       useCycle: () => ({ viewPerson: 'ele', now: new Date(), dataVersion: world.dataVersion }),
     },

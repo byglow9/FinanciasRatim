@@ -40,7 +40,6 @@ import { OINC_LINES } from '@shared/core/oincLines.js'
 import { OINC_SCENES } from '@shared/core/oincScenes.js'
 import {
   freshCount,
-  genderOf,
   mergeBank,
   reactionFact,
   selectLine,
@@ -54,6 +53,7 @@ import { mulberry32 } from '@shared/core/vintemSpring.js'
 import { useArea } from './AreaContext'
 import { useAuth } from './AuthContext'
 import { useCycle } from './CycleContext'
+import { useHousehold } from './HouseholdContext'
 
 // Provedor do Vintem: tom do casal, registro do slot do arco, fala, regiao viva e reacao a lancamento.
 // Os fatos de humor entram por quem ja tem a BudgetView (a Home); o provedor nao refaz o ciclo.
@@ -273,6 +273,8 @@ export function VintemProvider({ children }: { children: ReactNode }) {
   const slot = useRef<VintemHandle | null>(null)
   const toast = useToast()
   const { user } = useAuth()
+  // O genero das falas vem do perfil do grupo, nao do slot da area (D-04).
+  const { genderOf } = useHousehold()
   // So a pessoa logada, no proprio perfil e fora do somente leitura pede fala a IA (D-14).
   const canAsk = user !== null && user.person === viewPerson && !readOnly
   const canVote = canAsk
@@ -446,7 +448,7 @@ export function VintemProvider({ children }: { children: ReactNode }) {
       writeRecent(pushRecent(recent, recentKey(situation, tone), chosen.id, recentLimit(variants)))
       return chosen
     },
-    [tone, viewPerson, canAsk, categoryDefs],
+    [tone, viewPerson, canAsk, categoryDefs, genderOf],
   )
 
   const speak = useCallback(

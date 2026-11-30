@@ -11,6 +11,8 @@ import { Sheet } from '@/components/ui/sheet'
 import { BankCredentialsSection } from '@/components/settings/BankCredentialsSection'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { useArea } from '@/contexts/AreaContext'
+import { useAuth } from '@/contexts/AuthContext'
+import { useHousehold } from '@/contexts/HouseholdContext'
 import { useBankCredentials } from '@/hooks/useBankCredentials'
 import { useNow } from '@/hooks/useNow'
 import { useReadOnly } from '@/hooks/useReadOnly'
@@ -106,6 +108,8 @@ function SheetAction({
 
 export function BankConnections({ subtitle }: BankConnectionsProps) {
   const { settings } = useArea()
+  const { user } = useAuth()
+  const { isSolo } = useHousehold()
   const { readOnly, guard } = useReadOnly()
   const [connections, setConnections] = useState<BankConnection[]>([])
   const [busy, setBusy] = useState<string | null>(null)
@@ -196,9 +200,19 @@ export function BankConnections({ subtitle }: BankConnectionsProps) {
     })
   }
 
+  // Sem credenciais do grupo conectar fica indisponivel; o dono (ambiente) segue como antes. Enquanto
+  // o estado carrega ou se a leitura falha, nao bloqueia: o servidor ainda recusa sem credencial.
+  const needsCredentials = credentials.status?.source === 'nenhuma'
+
   const openChooser = () => {
     if (guard('editar')) return
     if (busy !== null) return
+    if (needsCredentials) return
+    // Modo sozinho: a conexao e da propria pessoa, sem perguntar de quem e (D-05).
+    if (isSolo) {
+      void connect(user?.person ?? 'ele')
+      return
+    }
     setChoosing(true)
   }
 
@@ -311,13 +325,16 @@ export function BankConnections({ subtitle }: BankConnectionsProps) {
           )}
           <Button
             type="button"
-            className={cn('w-full', blocked && 'cursor-not-allowed opacity-60')}
-            aria-disabled={blocked ? true : undefined}
+            className={cn('w-full', (blocked || needsCredentials) && 'cursor-not-allowed opacity-60')}
+            aria-disabled={blocked || needsCredentials ? true : undefined}
             onClick={openChooser}
           >
             <Link2 className="mr-2 h-5 w-5" aria-hidden="true" />
             Conectar banco
           </Button>
+          {needsCredentials ? (
+            <p className="text-xs font-normal text-muted-foreground">Salve as credenciais acima para conectar um banco.</p>
+          ) : null}
         </>
       )}
       {feedback ? (
@@ -347,7 +364,7 @@ export function BankConnections({ subtitle }: BankConnectionsProps) {
         {menuFor && menuState ? (
           <div className="mt-2 space-y-3">
             <div className="space-y-1">
-              <p className="text-xs font-normal text-muted-foreground">{names[menuFor.person]}</p>
+              {isSolo ? null : <p className="text-xs font-normal text-muted-foreground">{names[menuFor.person]}</p>}
               {menuState.details.map((line) => (
                 <p key={line} className="text-xs font-normal text-muted-foreground">
                   {line}

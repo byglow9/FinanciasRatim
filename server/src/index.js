@@ -5,6 +5,7 @@ import { getMessaging } from 'firebase-admin/messaging'
 import { PluggyClient } from 'pluggy-sdk'
 import { createApp } from './app.js'
 import { createAiFeature } from './ai/index.js'
+import { createAccountFeature } from './account-delete.js'
 import { parseOrigins } from './auth.js'
 import { createInviteService, createInvitesRouter } from './invites.js'
 import { createLimiter } from './limiter.js'
@@ -13,7 +14,7 @@ import { createPublicInviteRouter } from './public-routes.js'
 import { parseKey } from './secrets.js'
 import { withAfterSync } from './push/after-sync.js'
 import { createPushFeature } from './push/index.js'
-import { cleanExistingDescriptions, syncAll, syncConnection, syncItem } from './sync.js'
+import { cleanExistingDescriptions, runExclusive, syncAll, syncConnection, syncItem } from './sync.js'
 
 function required(name) {
   const value = process.env[name]
@@ -111,6 +112,19 @@ const invites = createInviteService({
   env: { OWNER_HID: ownerHid, INVITES_ENABLED: String(invitesEnabled), MAX_HOUSEHOLDS: maxHouseholds },
 })
 features.push({ mounts: [{ path: '/api/invites', router: createInvitesRouter({ service: invites }) }] })
+
+// Exclusao de conta (D-10): rota /api/account, job na mesma fila do sync e retomada na subida
+// (feature.start roda depois de app.listen). So o servidor grava accountDeletions.
+features.push(
+  createAccountFeature({
+    db,
+    auth: getAuth(),
+    verifyToken: (token, checkRevoked) => getAuth().verifyIdToken(token, checkRevoked === true),
+    pluggyFor: bank.pluggyFor,
+    runExclusive,
+    ownerHid,
+  })
+)
 const publicRouters = [
   {
     path: '/public/invite',

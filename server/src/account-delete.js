@@ -296,12 +296,20 @@ export function createAccountService({
     }
   }
 
-  // Se o grupo ganhou um par depois do pedido, nunca apaga o compartilhado: desce para "par continua".
-  async function currentScenario(rec) {
-    if (rec.scenario !== SCENARIO.LAST) return rec.scenario
-    const profile = await readProfile(rec.hid)
+  // O cenario e conferido de novo na hora de rodar, pelo perfil:
+  //  - ganhou um par depois do pedido: nunca apaga o compartilhado (desce para "par continua");
+  //  - o par saiu enquanto o pedido esperava (os dois pediram juntos): virou o ultimo membro.
+  // Sem perfil nao ha como afirmar nada novo: vale o cenario gravado.
+  function currentScenario(rec, profile) {
+    if (!profile) return rec.scenario
     const other = PEOPLE.find((p) => p !== rec.person)
     return memberUid(profile, other) ? SCENARIO.PAIR_STAYS : SCENARIO.LAST
+  }
+
+  // O lugar desta conta ja e de outra pessoa: os dados com esta "person" nao sao mais dela.
+  function slotTaken(uid, person, profile) {
+    const holder = memberUid(profile, person)
+    return holder !== null && holder !== uid
   }
 
   async function execute(uid) {
@@ -314,14 +322,17 @@ export function createAccountService({
     }
     const attempts = Number(rec.pluggyAttempts ?? 0)
     try {
-      const scenario = await currentScenario(rec)
-      if (scenario !== rec.scenario) await ctrlRef(uid).set({ scenario }, { merge: true })
-      const ctx = { uid, hid: rec.hid, person: rec.person, scenario }
+      const profile = await readProfile(rec.hid)
       await revokeTokens(uid)
-      await wipePush(ctx)
-      await wipeBank(ctx, { attempts, final: false })
-      await wipeData(ctx)
-      await wipeProfile(ctx)
+      if (!slotTaken(uid, rec.person, profile)) {
+        const scenario = currentScenario(rec, profile)
+        if (scenario !== rec.scenario) await ctrlRef(uid).set({ scenario }, { merge: true })
+        const ctx = { uid, hid: rec.hid, person: rec.person, scenario }
+        await wipePush(ctx)
+        await wipeBank(ctx, { attempts, final: false })
+        await wipeData(ctx)
+        await wipeProfile(ctx)
+      }
       // a conta de Auth sai por ultimo: se algo falhar antes, a pessoa ainda pode tentar de novo
       await deleteAuth(uid)
       await ctrlRef(uid).set(

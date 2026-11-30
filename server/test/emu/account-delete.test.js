@@ -389,4 +389,240 @@ describe('exclusao de conta no emulador', () => {
       assert.equal((await call('GET', '/api/account', null)).status, 401)
     })
   })
+
+  describe('retomada, varredura e fila do sync', () => {
+    const get = async (col, id) => admin.db.collection(col).doc(id).get()
+    const ctrlOf = async (uid) => (await get('accountDeletions', uid)).data()
+
+    test('falha da Pluggy: fica running, a retomada conclui sem duplicar e o Auth sai por ultimo', async () => {
+      const a = await seedGroup(HID_A, ['ele'])
+      await seedGroup(HID_B, ['ele', 'ela'])
+      const beforeB = only(await snapshotAll(), HID_B)
+      pluggyFail = 1
+      const res = await call('POST', '/api/account/delete', tokenOf(a.uid('ele'), HID_A, 'ele'), { confirm: 'APAGAR' })
+      assert.equal(res.status, 202)
+      await feature.whenIdle()
+
+      // parou na Pluggy: nada de dados do banco nem a conta foram apagados ainda
+      let ctrl = await ctrlOf(a.uid('ele'))
+      assert.equal(ctrl.status, 'running')
+      assert.equal(ctrl.lastError, 'pluggy-delete-failed')
+      assert.equal(ctrl.pluggyAttempts, 1)
+      assert.equal((await get('bankConnections', `${HID_A}-item-ele`)).exists, true)
+      assert.equal((await get('transactions', `${HID_A}-tx-ele`)).exists, true)
+      assert.equal(await authGone(a.uid('ele')), false)
+      assert.equal((await get('pushRegistrations', `${HID_A}-fid-ele`)).exists, false)
+
+      await feature.resumePending()
+      await feature.whenIdle()
+      assert.equal(only(await snapshotAll(), HID_A).size, 0)
+      assert.equal(await authGone(a.uid('ele')), true)
+      assert.deepEqual(pluggyCalls, [`${HID_A}-item-ele`])
+      ctrl = await ctrlOf(a.uid('ele'))
+      assert.equal(ctrl.status, 'sweep-pending')
+      assert.equal(ctrl.lastError, null)
+      assert.deepEqual([...only(await snapshotAll(), HID_B)], [...beforeB])
+
+      // rodar de novo nao apaga a mais nem falha
+      await feature.resumePending()
+      await feature.whenIdle()
+      assert.deepEqual([...only(await snapshotAll(), HID_B)], [...beforeB])
+    })
+
+    test('a Pluggy fora do ar nao trava para sempre: na terceira tentativa segue (melhor esforco)', async () => {
+      const a = await seedGroup(HID_A, ['ele'])
+      pluggyFail = 99
+      await call('POST', '/api/account/delete', tokenOf(a.uid('ele'), HID_A, 'ele'), { confirm: 'APAGAR' })
+      await feature.whenIdle()
+      assert.equal((await ctrlOf(a.uid('ele'))).pluggyAttempts, 1)
+      await feature.resumePending()
+      assert.equal((await ctrlOf(a.uid('ele'))).pluggyAttempts, 2)
+      assert.equal(await authGone(a.uid('ele')), false)
+      await feature.resumePending()
+      assert.equal((await ctrlOf(a.uid('ele'))).status, 'sweep-pending')
+      assert.equal(only(await snapshotAll(), HID_A).size, 0)
+      assert.equal(await authGone(a.uid('ele')), true)
+    })
+
+    test('retomada depois de reiniciar o servidor: outra instancia conclui o trabalho', async () => {
+      const a = await seedGroup(HID_A, ['ele'])
+      pluggyFail = 1
+      await call('POST', '/api/account/delete', tokenOf(a.uid('ele'), HID_A, 'ele'), { confirm: 'APAGAR' })
+      await feature.whenIdle()
+      assert.equal((await ctrlOf(a.uid('ele'))).status, 'running')
+      const reborn = createAccountFeature({
+        db: admin.db,
+        auth: admin.auth,
+        verifyToken,
+        pluggyFor: async () => fakePluggy,
+        runExclusive,
+        now,
+        ownerHid: OWNER_HID,
+      })
+      await reborn.resumePending()
+      assert.equal(only(await snapshotAll(), HID_A).size, 0)
+      assert.equal(await authGone(a.uid('ele')), true)
+      assert.equal((await ctrlOf(a.uid('ele'))).status, 'sweep-pending')
+    })
+
+    test('varredura depois de 65 minutos remove o que uma sessao antiga recriou e apaga o controle', async () => {
+      const a = await seedGroup(HID_A, ['ele'])
+      await seedGroup(HID_B, ['ele'])
+      await call('POST', '/api/account/delete', tokenOf(a.uid('ele'), HID_A, 'ele'), { confirm: 'APAGAR' })
+      await feature.whenIdle()
+      assert.equal((await ctrlOf(a.uid('ele'))).status, 'sweep-pending')
+      // o ID token antigo ainda vale: o cliente recria documentos do grupo
+      await admin.db.collection('transactions').doc(`${HID_A}-tx-novo`).set({ ownerId: HID_A, person: 'ele' })
+      await admin.db.collection('savings').doc(`${HID_A}-sav-novo`).set({ ownerId: HID_A })
+      const beforeB = only(await snapshotAll(), HID_B)
+
+      clock += 64 * MIN
+      await feature.resumePending()
+      await feature.whenIdle()
+      assert.equal((await get('transactions', `${HID_A}-tx-novo`)).exists, true, 'antes da hora nada muda')
+      assert.equal((await ctrlOf(a.uid('ele'))).status, 'sweep-pending')
+
+      clock += 2 * MIN
+      await feature.resumePending()
+      await feature.whenIdle()
+      assert.equal((await get('transactions', `${HID_A}-tx-novo`)).exists, false)
+      assert.equal((await get('savings', `${HID_A}-sav-novo`)).exists, false)
+      assert.equal((await get('accountDeletions', a.uid('ele'))).exists, false)
+      assert.deepEqual([...only(await snapshotAll(), HID_B)], [...beforeB])
+    })
+
+    test('varredura de quem saiu com o par ficando nao toca o lugar se outra pessoa o ocupou', async () => {
+      const a = await seedGroup(HID_A, ['ele', 'ela'])
+      await call('POST', '/api/account/delete', tokenOf(a.uid('ela'), HID_A, 'ela'), { confirm: 'APAGAR' })
+      await feature.whenIdle()
+      // um par novo entra no lugar e escreve dados como ela
+      await admin.db.collection('households').doc(HID_A).update({ 'members.ela': { name: 'Nova', gender: 'f', uid: 'uid-nova' } })
+      await admin.db.collection('notes').doc(`${HID_A}-note-nova`).set({ ownerId: HID_A, person: 'ela' })
+      clock += 66 * MIN
+      await feature.resumePending()
+      await feature.whenIdle()
+      assert.equal((await get('notes', `${HID_A}-note-nova`)).exists, true)
+      assert.equal((await get('accountDeletions', a.uid('ela'))).exists, false)
+      assert.equal((await get('transactions', `${HID_A}-tx-ele`)).exists, true)
+    })
+
+    test('pedido de ultimo membro que ganhou par no meio do caminho nunca apaga o compartilhado', async () => {
+      const a = await seedGroup(HID_A, ['ele', 'ela'])
+      await admin.db.collection('accountDeletions').doc(a.uid('ela')).set({
+        hid: HID_A,
+        person: 'ela',
+        scenario: 'ultimo',
+        status: 'running',
+        startedAt: now(),
+        pluggyAttempts: 0,
+      })
+      await feature.resumePending()
+      await feature.whenIdle()
+      assert.equal((await ctrlOf(a.uid('ela'))).scenario, 'par-continua')
+      assert.equal((await get('savings', `${HID_A}-sav`)).exists, true)
+      assert.equal((await get('households', HID_A)).exists, true)
+      assert.equal((await get('transactions', `${HID_A}-tx-ele`)).exists, true)
+      assert.equal((await get('transactions', `${HID_A}-tx-ela`)).exists, false)
+    })
+
+    test('a exclusao entra na fila do sync: so comeca depois da sincronizacao em andamento', async () => {
+      const a = await seedGroup(HID_A, ['ele'])
+      let finishSync
+      const gate = new Promise((resolve) => (finishSync = resolve))
+      const order = []
+      // sincronizacao falsa presa na MESMA fila do sync; ao terminar ainda importa um lancamento
+      const syncing = runExclusive(async () => {
+        await gate
+        await admin.db.collection('transactions').doc(`${HID_A}-tx-importado`).set({ ownerId: HID_A, person: 'ele' })
+        order.push('sync')
+      })
+      try {
+        const res = await call('POST', '/api/account/delete', tokenOf(a.uid('ele'), HID_A, 'ele'), { confirm: 'APAGAR' })
+        assert.equal(res.status, 202, 'o pedido responde mesmo com a fila ocupada')
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        assert.equal((await ctrlOf(a.uid('ele'))).status, 'running')
+        assert.equal((await get('transactions', `${HID_A}-tx-ele`)).exists, true, 'nada apagado durante o sync')
+        assert.equal((await get('pushRegistrations', `${HID_A}-fid-ele`)).exists, true)
+        assert.equal(await authGone(a.uid('ele')), false)
+        assert.deepEqual(pluggyCalls, [])
+      } finally {
+        // sempre libera a fila, senao os testes seguintes travam
+        finishSync()
+      }
+      await syncing
+      await feature.whenIdle()
+      assert.deepEqual(order, ['sync'])
+      assert.equal(only(await snapshotAll(), HID_A).size, 0, 'o que o sync importou tambem saiu')
+      assert.equal(await authGone(a.uid('ele')), true)
+    })
+
+    test('os dois do casal pedem quase juntos: o segundo vira ultimo membro e nada fica orfao', async () => {
+      const a = await seedGroup(HID_A, ['ele', 'ela'])
+      await seedGroup(HID_B, ['ele', 'ela'])
+      const beforeB = only(await snapshotAll(), HID_B)
+      let release
+      const gate = new Promise((resolve) => (release = resolve))
+      const busy = runExclusive(() => gate)
+      try {
+        // com a fila ocupada os dois pedidos ainda enxergam o par: ambos nascem "par-continua"
+        for (const person of ['ela', 'ele']) {
+          const res = await call('POST', '/api/account/delete', tokenOf(a.uid(person), HID_A, person), {
+            confirm: 'APAGAR',
+          })
+          assert.equal(res.status, 202)
+          assert.equal((await ctrlOf(a.uid(person))).scenario, 'par-continua')
+        }
+      } finally {
+        release()
+      }
+      await busy
+      await feature.whenIdle()
+
+      assert.equal(only(await snapshotAll(), HID_A).size, 0)
+      assert.equal(await authGone(a.uid('ele')), true)
+      assert.equal(await authGone(a.uid('ela')), true)
+      assert.equal((await ctrlOf(a.uid('ela'))).scenario, 'par-continua')
+      assert.equal((await ctrlOf(a.uid('ele'))).scenario, 'ultimo')
+      assert.deepEqual([...only(await snapshotAll(), HID_B)], [...beforeB])
+    })
+
+    test('retomada de quem saiu: se outra pessoa ja ocupa o lugar, os dados dela ficam', async () => {
+      const a = await seedGroup(HID_A, ['ele', 'ela'])
+      // o job anterior ja tinha anulado o lugar e falhou antes do Auth; um par novo entrou no meio
+      await admin.db.collection('households').doc(HID_A).update({ 'members.ela': { name: 'Nova', gender: 'f', uid: 'uid-nova' } })
+      await admin.db.collection('accountDeletions').doc(a.uid('ela')).set({
+        hid: HID_A,
+        person: 'ela',
+        scenario: 'par-continua',
+        status: 'running',
+        startedAt: now(),
+        pluggyAttempts: 0,
+      })
+      const before = only(await snapshotAll(), HID_A)
+      await feature.resumePending()
+      await feature.whenIdle()
+      assert.deepEqual([...only(await snapshotAll(), HID_A)], [...before])
+      assert.deepEqual(pluggyCalls, [])
+      assert.equal(await authGone(a.uid('ela')), true, 'a conta antiga ainda sai')
+      assert.equal(await authGone(a.uid('ele')), false)
+      assert.equal((await ctrlOf(a.uid('ela'))).status, 'sweep-pending')
+    })
+
+    test('controle malformado ou do dono vira blocked e nao apaga nada', async () => {
+      const dono = await seedGroup(OWNER_HID, ['ele'])
+      await admin.db.collection('accountDeletions').doc(dono.uid('ele')).set({
+        hid: OWNER_HID,
+        person: 'ele',
+        scenario: 'ultimo',
+        status: 'running',
+        startedAt: now(),
+      })
+      const before = await snapshotAll()
+      await feature.resumePending()
+      await feature.whenIdle()
+      assert.equal((await ctrlOf(dono.uid('ele'))).status, 'blocked')
+      assert.deepEqual([...(await snapshotAll())], [...before])
+      assert.equal(await authGone(dono.uid('ele')), false)
+    })
+  })
 })

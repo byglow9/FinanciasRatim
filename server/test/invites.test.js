@@ -113,11 +113,17 @@ describe('rotas publicas do convite', () => {
     assert.deepEqual(calls, [])
   })
 
-  test('senha curta e genero fora da lista dao 400 antes de qualquer consulta ao banco', async () => {
+  test('senha curta e genero fora da lista dao 400 antes de reservar o convite', async () => {
     const touch = () => {
       throw new Error('tocou no banco')
     }
-    const db = { collection: () => ({ doc: touch, where: touch }), runTransaction: touch, batch: touch }
+    // So a leitura do convite (para saber o tipo) e permitida; reservar ou escrever derruba o teste.
+    const found = async () => ({ exists: true, data: () => ({ kind: 'grupo' }) })
+    const db = {
+      collection: () => ({ doc: () => ({ get: found, update: touch, create: touch }), where: touch }),
+      runTransaction: touch,
+      batch: touch,
+    }
     const auth = { getUser: touch, createUser: touch, setCustomUserClaims: touch }
     const service = createInviteService({
       db,
@@ -267,5 +273,73 @@ describe('rotas publicas do convite', () => {
         /\/public\//
       )
     }
+  })
+})
+
+// Firestore falso minimo: so leitura de documento e consulta de igualdade (o que list usa).
+function readDb(store) {
+  return {
+    collection(name) {
+      return {
+        doc: (id) => ({
+          async get() {
+            const data = store[`${name}/${id}`]
+            return { exists: data !== undefined, id, data: () => data }
+          },
+        }),
+        where: (field, _op, value) => ({
+          async get() {
+            const docs = Object.entries(store)
+              .filter(([k, v]) => k.startsWith(`${name}/`) && v[field] === value)
+              .map(([k, v]) => ({ id: k.slice(name.length + 1), data: () => v }))
+            return { docs }
+          },
+        }),
+      }
+    },
+  }
+}
+
+describe('canInvitePartner por cenario (servico com banco falso)', () => {
+  const NOW = new Date('2026-11-30T12:00:00Z')
+  const HASH = 'a'.repeat(64)
+  const baseHh = { createdByUid: 'u1', mode: 'casal', members: { ele: { name: 'A' }, ela: null } }
+  const run = async (store, owner = { uid: 'u1', hid: 'grp_casal_01' }) => {
+    const service = createInviteService({
+      db: readDb(store),
+      auth: {},
+      now: () => NOW,
+      env: { OWNER_HID: 'casal-dono-0001', INVITES_ENABLED: 'true', MAX_HOUSEHOLDS: '10' },
+      countHouseholds: async () => 0,
+    })
+    return (await service.list(owner)).canInvitePartner
+  }
+
+  test('so o criador, no modo casal, com o lugar vazio e sem convite de par em aberto', async () => {
+    const hh = 'households/grp_casal_01'
+    assert.equal(await run({ [hh]: baseHh }), true)
+    // Casal legado do dono: sem documento households.
+    assert.equal(await run({}), false)
+    // Modo sozinho.
+    assert.equal(await run({ [hh]: { ...baseHh, mode: 'sozinho' } }), false)
+    // Quem nao criou a conta.
+    assert.equal(await run({ [hh]: baseHh }, { uid: 'u2', hid: 'grp_casal_01' }), false)
+    // Lugar ocupado.
+    assert.equal(await run({ [hh]: { ...baseHh, members: { ele: {}, ela: { name: 'B', uid: 'u2' } } } }), false)
+  })
+
+  test('convite de par pendente ou consumindo bloqueia; cancelado, usado ou vencido libera', async () => {
+    const hh = { ...baseHh, partnerInviteId: HASH }
+    const open = new Date(NOW.getTime() + 86_400_000)
+    const past = new Date(NOW.getTime() - 1000)
+    const inv = (status, expiresAt) => ({ [`invites/${HASH}`]: { kind: 'parceiro', status, expiresAt } })
+    const store = (extra) => ({ 'households/grp_casal_01': hh, ...extra })
+    assert.equal(await run(store(inv('pendente', open))), false)
+    assert.equal(await run(store(inv('consumindo', open))), false)
+    assert.equal(await run(store(inv('cancelado', open))), true)
+    assert.equal(await run(store(inv('usado', open))), true)
+    assert.equal(await run(store(inv('pendente', past))), true)
+    // Marcador apontando para convite que nao existe mais.
+    assert.equal(await run(store({})), true)
   })
 })

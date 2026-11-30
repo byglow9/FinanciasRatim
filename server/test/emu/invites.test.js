@@ -433,4 +433,148 @@ describe('convites (emulador)', () => {
       off.srv.close()
     }
   })
+
+  // Cria um grupo pelo convite do dono e registra o token de quem o criou para chamar a API.
+  async function makeGroup(modo, email = 'amigo@exemplo.com') {
+    const invite = await createGroupInvite()
+    const res = await post('/public/invite/accept', { token: invite.token, ...PROFILE, modo, email })
+    assert.equal(res.status, 201)
+    const claims = (await login(email, PROFILE.senha)).claims
+    const key = `tok-${claims.user_id}`
+    TOKENS[key] = { uid: claims.user_id, hid: claims.hid, person: claims.person }
+    return { hid: claims.hid, uid: claims.user_id, key }
+  }
+
+  const PARTNER = { nome: 'Parceira', genero: 'f', email: 'parceira@exemplo.com', senha: 'senha-dela-9999' }
+
+  test('casal: o criador gera o link do par e o par entra como ela no mesmo grupo com a propria senha', async () => {
+    const group = await makeGroup('casal')
+    const listedBefore = await http('GET', '/api/invites', group.key)
+    assert.equal(listedBefore.body.canInvitePartner, true)
+    assert.equal(listedBefore.body.canInviteGroup, false)
+
+    const created = await post('/api/invites', { kind: 'parceiro' }, group.key)
+    assert.equal(created.status, 201)
+    assert.equal(created.body.kind, 'parceiro')
+    assert.match(created.body.token, /^[A-Za-z0-9_-]{43}$/)
+    const stored = (await admin.db.collection('invites').doc(created.body.id).get()).data()
+    assert.equal(stored.hid, group.hid)
+    assert.equal(stored.person, 'ela')
+    assert.equal(stored.createdByHid, group.hid)
+
+    const peek = await post('/public/invite/peek', { token: created.body.token })
+    assert.deepEqual(peek.body, { ok: true, kind: 'parceiro' })
+
+    // O modo enviado e ignorado: o do convite de par vem do grupo.
+    const accepted = await post('/public/invite/accept', { token: created.body.token, ...PARTNER, modo: 'sozinho' })
+    assert.equal(accepted.status, 201)
+
+    const claims = (await login(PARTNER.email, PARTNER.senha)).claims
+    assert.equal(claims.hid, group.hid)
+    assert.equal(claims.person, 'ela')
+    assert.equal(claims.user_id, 'inv_' + created.body.id.slice(0, 28))
+    // Os dois logins seguem separados e cada um com a propria senha.
+    const creatorClaims = (await login('amigo@exemplo.com', PROFILE.senha)).claims
+    assert.equal(creatorClaims.hid, group.hid)
+    assert.equal(creatorClaims.person, 'ele')
+    await assert.rejects(login(PARTNER.email, PROFILE.senha))
+
+    const hh = (await admin.db.collection('households').doc(group.hid).get()).data()
+    assert.equal(hh.mode, 'casal')
+    assert.equal(hh.members.ele.name, 'Amigo')
+    assert.deepEqual(hh.members.ela, { name: 'Parceira', gender: 'f', uid: claims.user_id })
+    assert.equal((await admin.db.collection('households').get()).size, 1)
+    const st = (await admin.db.collection('settings').doc(group.hid).get()).data()
+    assert.equal(st.tabNames.area1, 'Amigo')
+    assert.equal(st.tabNames.area2, 'Parceira')
+    assert.equal(st.vintemTone, 'suave')
+    assert.equal((await admin.db.collection('invites').doc(created.body.id).get()).data().status, 'usado')
+
+    // Lugar ocupado: nao ha mais convite de par.
+    const after = await http('GET', '/api/invites', group.key)
+    assert.equal(after.body.canInvitePartner, false)
+    assert.equal((await post('/api/invites', { kind: 'parceiro' }, group.key)).status, 403)
+  })
+
+  test('o nome do par so entra na aba se ela ainda tem o rotulo de par pendente', async () => {
+    const group = await makeGroup('casal')
+    await admin.db.collection('settings').doc(group.hid).update({ 'tabNames.area2': 'Meu Bem' })
+    const created = await post('/api/invites', { kind: 'parceiro' }, group.key)
+    assert.equal((await post('/public/invite/accept', { token: created.body.token, ...PARTNER })).status, 201)
+    const st = (await admin.db.collection('settings').doc(group.hid).get()).data()
+    assert.equal(st.tabNames.area2, 'Meu Bem')
+    const hh = (await admin.db.collection('households').doc(group.hid).get()).data()
+    assert.equal(hh.members.ela.name, 'Parceira')
+  })
+
+  test('so quem criou a conta, no modo casal e com o lugar vazio, gera o link do par', async () => {
+    const solo = await makeGroup('sozinho', 'solo@exemplo.com')
+    assert.equal((await post('/api/invites', { kind: 'parceiro' }, solo.key)).status, 403)
+    assert.equal((await http('GET', '/api/invites', solo.key)).body.canInvitePartner, false)
+
+    const couple = await makeGroup('casal', 'casal@exemplo.com')
+    // Outra pessoa do mesmo grupo (nao criou a conta) recebe 403.
+    TOKENS['tok-intruso'] = { uid: 'u-intruso', hid: couple.hid, person: 'ela' }
+    assert.equal((await post('/api/invites', { kind: 'parceiro' }, 'tok-intruso')).status, 403)
+    assert.equal((await http('GET', '/api/invites', 'tok-intruso')).body.canInvitePartner, false)
+    // Grupo de outro dono e o casal legado do dono (sem perfil) tambem.
+    assert.equal((await post('/api/invites', { kind: 'parceiro' }, 'tok-outro')).status, 403)
+    assert.equal((await post('/api/invites', { kind: 'parceiro' }, 'tok-dono')).status, 403)
+    assert.equal((await http('GET', '/api/invites', 'tok-dono')).body.canInvitePartner, false)
+    // Lugar do par ja ocupado por outra via.
+    await admin.db.collection('households').doc(couple.hid).update({
+      'members.ela': { name: 'Ocupado', gender: 'x', uid: 'u-ocupado' },
+    })
+    assert.equal((await post('/api/invites', { kind: 'parceiro' }, couple.key)).status, 403)
+    assert.equal((await admin.db.collection('invites').where('kind', '==', 'parceiro').get()).size, 0)
+  })
+
+  test('nunca ha mais de um convite de par pendente por grupo, nem com pedidos simultaneos', async () => {
+    const group = await makeGroup('casal')
+    const [a, b] = await Promise.all([
+      post('/api/invites', { kind: 'parceiro' }, group.key),
+      post('/api/invites', { kind: 'parceiro' }, group.key),
+    ])
+    assert.deepEqual([a.status, b.status].sort(), [201, 409])
+    const open = await admin.db.collection('invites').where('kind', '==', 'parceiro').get()
+    assert.equal(open.size, 1)
+    const again = await post('/api/invites', { kind: 'parceiro' }, group.key)
+    assert.equal(again.status, 409)
+    assert.deepEqual(again.body, { error: 'Ja existe um convite pendente para o par' })
+    assert.equal((await http('GET', '/api/invites', group.key)).body.canInvitePartner, false)
+
+    // Cancelar libera um novo; expirar tambem.
+    const id = open.docs[0].id
+    assert.equal((await http('DELETE', `/api/invites/${id}`, group.key)).status, 200)
+    assert.equal((await http('GET', '/api/invites', group.key)).body.canInvitePartner, true)
+    const second = await post('/api/invites', { kind: 'parceiro' }, group.key)
+    assert.equal(second.status, 201)
+    clock += 8 * DAY
+    assert.equal((await post('/api/invites', { kind: 'parceiro' }, group.key)).status, 201)
+  })
+
+  test('dois aceites simultaneos do link do par criam uma conta so', async () => {
+    const group = await makeGroup('casal')
+    const created = await post('/api/invites', { kind: 'parceiro' }, group.key)
+    const [a, b] = await Promise.all([
+      post('/public/invite/accept', { token: created.body.token, ...PARTNER, email: 'p1@exemplo.com' }),
+      post('/public/invite/accept', { token: created.body.token, ...PARTNER, email: 'p2@exemplo.com' }),
+    ])
+    assert.deepEqual([a.status, b.status].sort(), [201, 404])
+    // Criador mais um par.
+    assert.equal((await admin.auth.listUsers(1000)).users.length, 2)
+  })
+
+  test('o link do par nao vale se o lugar foi ocupado antes do aceite', async () => {
+    const group = await makeGroup('casal')
+    const created = await post('/api/invites', { kind: 'parceiro' }, group.key)
+    await admin.db.collection('households').doc(group.hid).update({
+      'members.ela': { name: 'Ocupado', gender: 'x', uid: 'u-ocupado' },
+    })
+    const res = await post('/public/invite/accept', { token: created.body.token, ...PARTNER })
+    assert.equal(res.status, 404)
+    assert.deepEqual(res.body, { error: 'Convite invalido' })
+    assert.equal((await admin.db.collection('invites').doc(created.body.id).get()).data().status, 'pendente')
+    assert.equal((await admin.auth.listUsers(1000)).users.length, 1)
+  })
 })

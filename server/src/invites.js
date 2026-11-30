@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
-import { householdDefaults, validateProfileInput } from '../../shared/core/household.js'
+import { PENDING_PARTNER_NAME, householdDefaults, validateProfileInput } from '../../shared/core/household.js'
 
 // Convites de cadastro (D-01 a D-04). O token tem 256 bits, nunca e guardado nem registrado em log:
 // o documento invites/{sha256} guarda so o hash. Tudo aqui roda com o Admin SDK (o cliente nao cria
@@ -17,7 +17,7 @@ const HID_RE = /^[A-Za-z0-9_-]{8,64}$/
 const EMAIL_MAX = 254
 const PASSWORD_MIN = 8
 const PASSWORD_MAX = 128
-const KINDS = ['grupo']
+const KINDS = ['grupo', 'parceiro']
 
 // Erro com codigo interno e resposta fixa. O router publico e o autenticado so leem status e message.
 export class InviteError extends Error {
@@ -44,6 +44,9 @@ const emailOk = (email) =>
 const passwordOk = (senha) =>
   typeof senha === 'string' && senha.length >= PASSWORD_MIN && senha.length <= PASSWORD_MAX
 
+// Convite de par ainda em aberto: pendente ou sendo consumido, dentro da validade.
+const isOpenInvite = (d, t) => (d.status === 'pendente' || d.status === 'consumindo') && ms(d.expiresAt) > t
+
 const logCode = (where, err) =>
   console.error(`[invites] ${where}:`, String(err?.code ?? 'erro'))
 
@@ -62,6 +65,7 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
   async function create({ owner, kind }) {
     if (!enabled()) throw new InviteError('disabled', 503, 'Convites desligados')
     if (!KINDS.includes(kind)) throw invalidInput()
+    if (kind === 'parceiro') return createPartner(owner)
     // D-02: so o casal do dono gera convite para grupo novo.
     if (!env.OWNER_HID || owner?.hid !== env.OWNER_HID) throw new InviteError('forbidden', 403, 'Sem acesso')
     if (await groupsFull()) throw new InviteError('limit', 409, 'Limite de grupos atingido')
@@ -84,6 +88,52 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
     return { id, kind, token, expiresAt: expiresAt.toISOString() }
   }
 
+  // Convite do par (D-03): so quem criou a conta do grupo, no modo casal, com o lugar do par vazio e
+  // sem outro convite de par pendente. A checagem e a gravacao ficam na mesma transacao, em cima do
+  // documento do grupo (que guarda o ultimo convite de par), para dois pedidos juntos nao criarem dois.
+  async function createPartner(owner) {
+    const hhRef = db.collection('households').doc(owner.hid)
+    const token = randomBytes(32).toString('base64url')
+    const id = hashToken(token)
+    const createdAt = now()
+    const expiresAt = new Date(createdAt.getTime() + INVITE_TTL_MS)
+    await db.runTransaction(async (tx) => {
+      const hh = await tx.get(hhRef)
+      const h = hh.exists ? hh.data() : null
+      if (!h || h.createdByUid !== owner.uid || h.mode !== 'casal' || h.members?.ela) {
+        throw new InviteError('forbidden', 403, 'Sem acesso')
+      }
+      if (typeof h.partnerInviteId === 'string' && HASH_RE.test(h.partnerInviteId)) {
+        const prev = await tx.get(invites.doc(h.partnerInviteId))
+        if (prev.exists && isOpenInvite(prev.data(), createdAt.getTime())) {
+          throw new InviteError('pending', 409, 'Ja existe um convite pendente para o par')
+        }
+      }
+      tx.create(invites.doc(id), {
+        kind: 'parceiro',
+        hid: owner.hid,
+        person: 'ela',
+        createdByUid: owner.uid,
+        createdByHid: owner.hid,
+        createdAt,
+        expiresAt,
+        status: 'pendente',
+      })
+      tx.update(hhRef, { partnerInviteId: id })
+    })
+    return { id, kind: 'parceiro', token, expiresAt: expiresAt.toISOString() }
+  }
+
+  // O criador do grupo pode convidar o par agora? (casal, lugar vazio, sem convite de par pendente)
+  async function canInvitePartner(owner) {
+    const hh = await db.collection('households').doc(owner.hid).get()
+    const h = hh.exists ? hh.data() : null
+    if (!h || h.createdByUid !== owner.uid || h.mode !== 'casal' || h.members?.ela) return false
+    if (typeof h.partnerInviteId !== 'string' || !HASH_RE.test(h.partnerInviteId)) return true
+    const prev = await invites.doc(h.partnerInviteId).get()
+    return !(prev.exists && isOpenInvite(prev.data(), now().getTime()))
+  }
+
   // Convites pendentes e validos do grupo do dono, sem token. Consulta de igualdade em createdByHid;
   // status e validade filtrados em memoria (sem indice composto).
   async function list(owner) {
@@ -101,7 +151,7 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
       }))
       .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
     const canInviteGroup = owner.hid === env.OWNER_HID && !(await groupsFull())
-    return { enabled: true, canInviteGroup, canInvitePartner: false, invites: open }
+    return { enabled: true, canInviteGroup, canInvitePartner: await canInvitePartner(owner), invites: open }
   }
 
   // Cancela um convite criado pelo mesmo grupo. Idempotente; convite de outro grupo nao existe para quem pede.
@@ -129,6 +179,12 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
       const d = snap.data()
       const t = now().getTime()
       if (!(ms(d.expiresAt) > t)) throw invalidInvite()
+      if (d.kind === 'parceiro') {
+        // Confere de novo que o lugar do par continua vazio (ou e deste mesmo convite, na retomada).
+        const hh = await tx.get(db.collection('households').doc(d.hid))
+        const ela = hh.exists ? hh.data().members?.ela : null
+        if (!hh.exists || (ela && ela.uid !== 'inv_' + hash.slice(0, 28))) throw invalidInvite()
+      }
       if (d.status === 'pendente') {
         if (d.kind === 'grupo' && (await groupsFull())) {
           throw new InviteError('limit', 409, 'Limite de grupos atingido')
@@ -166,12 +222,16 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
   async function accept({ token, nome, genero, modo, email, senha }) {
     if (!enabled()) throw invalidInvite()
     if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw invalidInvite()
+    const hash = hashToken(token)
+    // O tipo do convite decide a validacao: no convite de par o modo vem do grupo e o enviado e ignorado.
+    const found = await invites.doc(hash).get()
+    if (!found.exists || !KINDS.includes(found.data().kind)) throw invalidInvite()
+    const kind = found.data().kind
     // Valida tudo antes de reservar: entrada ruim nao gasta o convite.
-    const profile = validateProfileInput({ nome, genero, modo }, { needsMode: true })
+    const profile = validateProfileInput({ nome, genero, modo }, { needsMode: kind === 'grupo' })
     const mail = typeof email === 'string' ? email.trim().toLowerCase() : ''
     if (!profile.ok || !emailOk(mail) || !passwordOk(senha)) throw invalidInput()
 
-    const hash = hashToken(token)
     const invite = await claim(hash)
     const uid = 'inv_' + hash.slice(0, 28)
     const { hid } = invite
@@ -203,7 +263,8 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
       }
       // Claims ANTES de qualquer login: o primeiro ID token ja traz hid e person.
       await auth.setCustomUserClaims(uid, { hid, person: invite.person })
-      await writeGroup({ hid, uid, profile: profile.value })
+      if (kind === 'grupo') await writeGroup({ hid, uid, profile: profile.value })
+      else await writePartner({ hid, uid, profile: profile.value })
       await invites.doc(hash).update({ status: 'usado', usedAt: now(), usedByUid: uid })
     } catch (err) {
       if (err instanceof InviteError) throw err
@@ -230,6 +291,23 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
     const defaults = householdDefaults({ members: { ele: { name: profile.nome }, ela: null } })
     batch.set(db.collection('settings').doc(hid), { ...defaults, ownerId: hid, createdAt: at })
     await batch.commit()
+  }
+
+  // O par entra como ela: preenche o lugar vazio do perfil e, so se a aba ainda tem o rotulo de par
+  // pendente, passa o nome dele para a aba (nao apaga um nome que o criador ja tenha escolhido).
+  async function writePartner({ hid, uid, profile }) {
+    const hhRef = db.collection('households').doc(hid)
+    const stRef = db.collection('settings').doc(hid)
+    await db.runTransaction(async (tx) => {
+      const [hh, st] = await Promise.all([tx.get(hhRef), tx.get(stRef)])
+      if (!hh.exists) throw new Error('grupo inexistente')
+      const ela = hh.data().members?.ela
+      if (ela && ela.uid !== uid) throw new Error('lugar do par ocupado')
+      tx.update(hhRef, { 'members.ela': { name: profile.nome, gender: profile.genero, uid } })
+      if (st.exists && st.data().tabNames?.area2 === PENDING_PARTNER_NAME) {
+        tx.update(stRef, { 'tabNames.area2': profile.nome })
+      }
+    })
   }
 
   return { enabled, create, list, cancel, peek, accept, hashToken, groupsFull }

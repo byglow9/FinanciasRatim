@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { ChevronDown, Eye, LogOut, User, type LucideIcon } from 'lucide-react'
 import { useArea } from '@/contexts/AreaContext'
 import { useAuth } from '@/contexts/AuthContext'
+import { useHousehold } from '@/contexts/HouseholdContext'
 import type { PersonType } from '@/types'
 
 // Menu de perfil (S1, S7, IDEN-07, D-23): troca entre o proprio perfil e o do parceiro em somente
@@ -15,6 +16,7 @@ const ITEM =
 export function ProfileSwitcher() {
   const { user, signOut } = useAuth()
   const { currentArea, lastPerson, setCurrentArea, settings, readOnly } = useArea()
+  const { isSolo } = useHousehold()
   const navigate = useNavigate()
   const location = useLocation()
   const [open, setOpen] = useState(false)
@@ -22,7 +24,8 @@ export function ProfileSwitcher() {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  const own: PersonType = user?.person ?? 'ele'
+  // Modo sozinho (D-05): a pessoa e sempre o slot ele e nao ha perfil do par.
+  const own: PersonType = isSolo ? 'ele' : (user?.person ?? 'ele')
   const partner: PersonType = own === 'ele' ? 'ela' : 'ele'
   const viewing: PersonType = currentArea === 'porquinho' ? lastPerson : currentArea
 
@@ -146,13 +149,15 @@ export function ProfileSwitcher() {
             checked={viewing === own}
             onSelect={() => choose(own)}
           />
-          <ProfileItem
-            icon={Eye}
-            title={`Ver perfil de ${partnerName}`}
-            legend="somente leitura"
-            checked={viewing === partner}
-            onSelect={() => choose(partner)}
-          />
+          {!isSolo && (
+            <ProfileItem
+              icon={Eye}
+              title={`Ver perfil de ${partnerName}`}
+              legend="somente leitura"
+              checked={viewing === partner}
+              onSelect={() => choose(partner)}
+            />
+          )}
           <div className="mx-0 my-2 border-t border-border" role="separator" />
           <button type="button" role="menuitem" tabIndex={-1} onClick={leave} className={ITEM}>
             <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />

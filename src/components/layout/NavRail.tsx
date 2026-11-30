@@ -14,6 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { useArea } from '@/contexts/AreaContext'
+import { useHousehold } from '@/contexts/HouseholdContext'
 import { useLaunch } from '@/contexts/LaunchContext'
 import { cn } from '@/lib/utils'
 
@@ -86,7 +87,10 @@ function LaunchFab() {
 export function NavRail() {
   const location = useLocation()
   const { currentArea, setCurrentArea, lastPerson } = useArea()
+  const { isSolo } = useHousehold()
   const navRef = useRef<HTMLElement>(null)
+  // Modo sozinho (D-05): sem a aba Casal; os demais destinos e a ordem ficam.
+  const destinations = isSolo ? DESTINATIONS.filter((d) => d.href !== '/casal') : DESTINATIONS
   // Porquinho derivado da rota: entrar em /porquinho liga a area, qualquer outra rota devolve o
   // ultimo perfil de pessoa (D-02: a Home nunca mostra Pode gastar no Porquinho).
   const pathname = location.pathname
@@ -112,7 +116,7 @@ export function NavRail() {
         aria-label="Navegação principal"
         className="no-scrollbar flex min-w-0 flex-1 items-center gap-2 overflow-x-auto overscroll-x-contain rounded-full bg-dock p-1.5 shadow-float snap-x snap-mandatory scroll-px-1.5"
       >
-        {DESTINATIONS.map(({ href, label, icon: Icon }) => {
+        {destinations.map(({ href, label, icon: Icon }) => {
           const active = isActive(href, pathname)
           return (
             <Link

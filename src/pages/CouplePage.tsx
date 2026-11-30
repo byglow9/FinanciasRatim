@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react'
+import { Navigate } from 'react-router-dom'
 import { useArea } from '@/contexts/AreaContext'
 import { useCycle } from '@/contexts/CycleContext'
+import { useHousehold } from '@/contexts/HouseholdContext'
 import { useCoupleBudget } from '@/hooks/useCoupleBudget'
 import { useCoupleData, type CoupleMode } from '@/hooks/useCoupleData'
 import { useSavings } from '@/hooks/useSavings'
@@ -24,6 +26,39 @@ import { toCents } from '@shared/core/ledger.js'
  * ambos com o mesmo deslocamento do topo. A aba nao edita nada. Nomes vem de settings.tabNames.
  */
 export function CouplePage() {
+  const { isSolo, status, refresh } = useHousehold()
+  // Modo sozinho (D-05): volta ao inicio ANTES de qualquer hook de dados do par (T-08-33).
+  if (isSolo) return <Navigate to="/" replace />
+  // Enquanto o perfil nao esta pronto nao se sabe se o grupo e sozinho: nada do par e consultado.
+  if (status === 'loading') {
+    return (
+      <div role="status" className="space-y-2">
+        <span className="sr-only">Carregando o casal</span>
+        {[176, 96, 144].map((h) => (
+          <div key={h} aria-hidden="true" className="anim-pulse rounded-[22px] bg-card" style={{ height: h }} />
+        ))}
+      </div>
+    )
+  }
+  if (status === 'error') {
+    return (
+      <Notice
+        tone="danger"
+        title="Não foi possível carregar o perfil do grupo."
+        action={
+          <Button type="button" variant="outline" onClick={() => void refresh()}>
+            Tentar de novo
+          </Button>
+        }
+      >
+        Confira a conexão e tente de novo.
+      </Notice>
+    )
+  }
+  return <CoupleContent />
+}
+
+function CoupleContent() {
   const [mode, setMode] = useState<CoupleMode>('ciclo')
   const { settings, categoryDefs } = useArea()
   const { viewPerson } = useCycle()

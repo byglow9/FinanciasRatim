@@ -9,6 +9,7 @@ import {
 } from '@/services/settings.service'
 import { settingsNotReadyError } from '@/lib/errors'
 import { useAuth } from './AuthContext'
+import { useHousehold } from './HouseholdContext'
 import { activeCategoryNames, reconcileCategoryDefs } from '@shared/core/categories.js'
 import { normalizePersonConfig } from '@shared/core/limits.js'
 
@@ -51,6 +52,8 @@ const AreaContext = createContext<AreaContextType | undefined>(undefined)
 
 export function AreaProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
+  // Modo sozinho (D-05): a pessoa e sempre o slot ele; so ele e Porquinho existem na interface.
+  const { isSolo } = useHousehold()
   const [currentArea, setAreaState] = useState<AreaType>(user?.person ?? 'ele')
   const [lastPerson, setLastPerson] = useState<PersonType>(user?.person ?? 'ele')
   const [settings, setSettings] = useState<Settings>({
@@ -102,23 +105,31 @@ export function AreaProvider({ children }: { children: ReactNode }) {
   }
 
   // Abre na aba da pessoa do claim quando o usuario logado muda; as outras abas seguem livres (D-01, D-05).
+  // No modo sozinho a aba e sempre ele, mesmo que o claim diga outra coisa.
   const uid = user?.uid
   const person = user?.person
   useEffect(() => {
-    if (person) {
+    const target = isSolo ? 'ele' : person
+    if (target) {
       // Sincroniza a aba com a pessoa do claim ao trocar de usuario (codigo anterior a esta tarefa).
       // eslint-disable-next-line react-hooks/set-state-in-effect
-      setAreaState(person)
-      setLastPerson(person)
+      setAreaState(target)
+      setLastPerson(target)
     }
-  }, [uid, person])
+  }, [uid, person, isSolo])
 
-  const setCurrentArea = useCallback((area: AreaType) => {
-    setAreaState(area)
-    if (area !== 'porquinho') setLastPerson(area)
-  }, [])
+  const setCurrentArea = useCallback(
+    (area: AreaType) => {
+      // No modo sozinho qualquer area que nao seja ele ou Porquinho e ignorada (T-08-34).
+      if (isSolo && area !== 'ele' && area !== 'porquinho') return
+      setAreaState(area)
+      if (area !== 'porquinho') setLastPerson(area)
+    },
+    [isSolo]
+  )
 
-  const readOnly = !!person && currentArea !== 'porquinho' && currentArea !== person
+  // No modo sozinho nunca ha somente leitura: a unica pessoa e a dona da area.
+  const readOnly = !isSolo && !!person && currentArea !== 'porquinho' && currentArea !== person
 
   const updateTabNames = async (tabNames: Settings['tabNames']) => {
     assertReady()

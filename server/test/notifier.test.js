@@ -1545,3 +1545,133 @@ describe('notificador: push espontaneo', () => {
     assert.equal(recentOf().at(-1), 'tx:compra-1')
   })
 })
+
+// Genero do perfil no texto do aviso (fase 8, D-04): o genero vem do perfil do grupo e nao do slot.
+// O montador de texto e trocado por um espiao que anota o genero recebido e delega ao real.
+describe('notificador: genero do perfil', () => {
+  const profile = (eleGender, elaGender = 'f', mode = 'casal') => ({
+    mode,
+    members: { ele: { name: 'A', gender: eleGender }, ela: mode === 'sozinho' ? null : { name: 'B', gender: elaGender } },
+    createdByUid: 'u1',
+  })
+  const GENDER_FIDS = { 'casalA:ele': ['fidEle-aparelho1'], 'casalA:ela': ['fidEla-aparelho1'] }
+
+  const spy = () => {
+    const genders = []
+    const compose = (args) => {
+      genders.push(args.gender)
+      return composePush(args)
+    }
+    return { genders, compose }
+  }
+
+  // Limite: lancamento de 120 sobre limite de 100 na pessoa pedida.
+  const limit = async (household, person = 'ele') => {
+    const s = spy()
+    const repo = makeRepo({
+      settings: { ...settingsFor(), ...(household === undefined ? {} : { household }) },
+      txs: [spend(120, { person })],
+      fids: GENDER_FIDS,
+    })
+    const sender = makeSender()
+    await createNotifier({ repo, sender, now: () => NOW, compose: s.compose }).evaluateLimits({ hid: HID, person })
+    return { ...s, sender, repo }
+  }
+
+  // Vencimento: fatura a 2 dias.
+  const due = async (household, person = 'ele') => {
+    const s = spy()
+    const clock = { t: nov(18, '10:00') }
+    const repo = makeRepo({
+      settings: { ...settingsFor(), ...(household === undefined ? {} : { household }) },
+      cards: [{ ...CARD, person }],
+      cardSettings: [CARD_CFG],
+      fids: GENDER_FIDS,
+    })
+    const sender = makeSender()
+    await createNotifier({ repo, sender, now: () => new Date(clock.t), compose: s.compose }).evaluateDue({ hid: HID, person })
+    return { ...s, sender }
+  }
+
+  // Espontaneo: o aviso do nada de uma faixa.
+  const spontaneous = async (household, person = 'ele') => {
+    const s = spy()
+    const clock = { t: spAt(17, dueMinute(1)) }
+    const repo = makeRepo({
+      settings: { ...settingsFor(), ...(household === undefined ? {} : { household }) },
+      fids: GENDER_FIDS,
+    })
+    const sender = makeSender()
+    const snapshot = makeSnapshot(clock, () => repo.state.settings)
+    const oincState = createOincState({ db: createMemoryDb(), now: () => new Date(clock.t), log: { warn() {} } })
+    const out = await createNotifier({
+      repo,
+      sender,
+      now: () => new Date(clock.t),
+      loadSnapshot: snapshot.load,
+      oincState,
+      compose: s.compose,
+    }).evaluateSpontaneous({ hid: HID, person })
+    return { ...s, sender, out }
+  }
+
+  const kinds = { limite: limit, vencimento: due, espontaneo: spontaneous }
+
+  test('o casal legado (sem perfil) segue com ele m e ela f nos tres avisos', async () => {
+    for (const [name, run] of Object.entries(kinds)) {
+      const ele = await run(undefined, 'ele')
+      const ela = await run(undefined, 'ela')
+      assert.deepEqual(ele.genders, ['m'], `${name} ele`)
+      assert.deepEqual(ela.genders, ['f'], `${name} ela`)
+      assert.equal(ele.sender.calls.length, 1, name)
+    }
+  })
+
+  test('o texto do casal legado e o mesmo de antes', async () => {
+    const { sender, repo } = await limit(undefined)
+    assert.equal(sender.calls[0].payload.body, limitBody(limitId(repo), { spent: 12000, pct: '120%' }))
+  })
+
+  test('o neutro nunca recebe genero m nem f, nos tres avisos e nos dois slots', async () => {
+    for (const [name, run] of Object.entries(kinds)) {
+      for (const person of ['ele', 'ela']) {
+        const r = await run(profile('x', 'x'), person)
+        assert.ok(r.genders.length > 0, `${name} ${person}`)
+        assert.deepEqual(r.genders, r.genders.map(() => null), `${name} ${person}`)
+        assert.equal(r.sender.calls.length, 1, `${name} ${person}`)
+      }
+    }
+  })
+
+  test('o genero do perfil manda, nao o slot: feminino no slot ele recebe f e masculino no slot ela recebe m', async () => {
+    for (const [name, run] of Object.entries(kinds)) {
+      assert.deepEqual((await run(profile('f', 'm'), 'ele')).genders, ['f'], `${name} ele`)
+      assert.deepEqual((await run(profile('f', 'm'), 'ela')).genders, ['m'], `${name} ela`)
+    }
+  })
+
+  test('no modo sozinho o genero da unica pessoa vale', async () => {
+    assert.deepEqual((await limit(profile('f', 'x', 'sozinho'))).genders, ['f'])
+    assert.deepEqual((await limit(profile('x', 'x', 'sozinho'))).genders, [null])
+  })
+
+  test('o retido entregue depois tambem usa o genero do perfil', async () => {
+    const s = spy()
+    const clock = { t: nov(18, '10:00') }
+    const repo = makeRepo({
+      settings: { ...settingsFor(), household: profile('f') },
+      cards: [CARD],
+      cardSettings: [CARD_CFG],
+      fids: GENDER_FIDS,
+      prefs: { ...DEFAULT_PUSH_PREFS, quiet: { enabled: true, from: '09:30', to: '14:00' } },
+    })
+    const sender = makeSender()
+    const notifier = createNotifier({ repo, sender, now: () => new Date(clock.t), compose: s.compose })
+    await notifier.evaluateDue({ hid: HID, person: 'ele' })
+    assert.equal(sender.calls.length, 0)
+    repo.state.prefs = DEFAULT_PUSH_PREFS
+    await notifier.deliverHeld()
+    assert.equal(sender.calls.length, 1)
+    assert.deepEqual(s.genders, ['f'])
+  })
+})

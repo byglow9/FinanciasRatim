@@ -3,6 +3,7 @@ import { buildBudgetView } from '../../../shared/core/budget.js'
 import { categoryDisplayName, categoryIcon } from '../../../shared/core/categories.js'
 import { cycleOf, shiftCycle } from '../../../shared/core/cycle.js'
 import { formatReais } from '../../../shared/core/format.js'
+import { genderFor } from '../../../shared/core/household.js'
 import { buildFacts, storeOf } from '../../../shared/core/oincFacts.js'
 import { composePush } from '../../../shared/core/oincPush.js'
 import { dueEvent, dueStages } from '../../../shared/core/pushDue.js'
@@ -24,8 +25,6 @@ const PEOPLE = ['ele', 'ela']
 
 /** Avisos fixos: saem por estagio (2 e 1 dia antes e no dia) e perdem a validade (D-21, D-24, D-25). */
 const DUE_KINDS = ['conta', 'fatura', 'compromisso']
-
-const GENDER = Object.freeze({ ele: 'm', ela: 'f' })
 
 const isPair = (hid, person) => typeof hid === 'string' && hid !== '' && PEOPLE.includes(person)
 
@@ -57,7 +56,7 @@ function stillReached(row, threshold) {
  * linha, ou com ela de volta abaixo do limiar (retido), nenhum numero entra. composePush filtra o nome
  * da categoria (D-28) e usa o banco de hoje em suave e direto (D-35).
  * @param {{ marker: Record<string, any>, row?: import('../../../shared/core/budget.js').BudgetRow,
- *   person: string, tone: string, id: string }} args
+ *   gender: 'm' | 'f' | null, tone: string, id: string }} args
  */
 /** Icone da categoria, para a piada combinar com o tipo dela. */
 const iconOf = (/** @type {any} */ defs, /** @type {unknown} */ categoryId) => {
@@ -65,7 +64,7 @@ const iconOf = (/** @type {any} */ defs, /** @type {unknown} */ categoryId) => {
   return def ? categoryIcon(def) : undefined
 }
 
-function limitText({ marker, row, person, tone, id }) {
+function limitText({ marker, row, gender, tone, id, compose }) {
   /** @type {Record<string, unknown>} */
   const slots = { categoria: marker.categoryLabel }
   if (row && stillReached(row, marker.threshold)) {
@@ -75,15 +74,15 @@ function limitText({ marker, row, person, tone, id }) {
     slots.loja = storeOf(row.txs[0])
   }
   const scene = marker.threshold === 100 ? 'push-limite-100' : 'push-limite-80'
-  return composePush({ scene, tone, slots, gender: GENDER[person] ?? null, seed: id, icon: marker.categoryIcon })
+  return compose({ scene, tone, slots, gender, seed: id, icon: marker.categoryIcon })
 }
 
 /**
  * Texto de um aviso fixo, montado com o estagio relido: valor, nome da conta e titulo do compromisso
  * so existem aqui e no corpo enviado (D-27, D-31). O nome do cartao nao entra.
- * @param {{ stage: import('../../../shared/core/pushDue.js').DueStage, person: string, tone: string, id: string }} args
+ * @param {{ stage: import('../../../shared/core/pushDue.js').DueStage, gender: 'm' | 'f' | null, tone: string, id: string }} args
  */
-function dueText({ stage, person, tone, id }) {
+function dueText({ stage, gender, tone, id, compose }) {
   const { kind, daysLeft, nome, amountCents, hora } = stage
   /** @type {Record<string, unknown>} */
   const slots = {}
@@ -94,7 +93,7 @@ function dueText({ stage, person, tone, id }) {
     slots.hora = hora
     if (daysLeft === 2) slots.dias = '2 dias'
   }
-  return composePush({ scene: `push-${kind}-d${daysLeft}`, tone, slots, gender: GENDER[person] ?? null, seed: id })
+  return compose({ scene: `push-${kind}-d${daysLeft}`, tone, slots, gender, seed: id })
 }
 
 /**
@@ -118,7 +117,7 @@ function restedTopic(topics, used) {
  * @param {{ input: Record<string, any>, args: Record<string, any>, narrated: string[] }} data
  * @returns {{ payload: { title: string, body: string, phraseId: string }, txId: string | null }}
  */
-function topicText({ input, args, narrated }) {
+function topicText({ input, args, narrated, compose }) {
   const facts = buildFacts(/** @type {any} */ (input), { surface: 'push', narrated })
   const txs = new Map([...(input.transactions ?? []), ...(input.prevTransactions ?? [])].map((t) => [t.id, t]))
 
@@ -133,7 +132,7 @@ function topicText({ input, args, narrated }) {
       loja: storeOf(tx),
       categoria: categoryDisplayName(tx, input.categoryDefs),
     }
-    const payload = composePush({ ...args, scene: 'push-compra', slots, icon: iconOf(input.categoryDefs, tx.categoryId) })
+    const payload = compose({ ...args, scene: 'push-compra', slots, icon: iconOf(input.categoryDefs, tx.categoryId) })
     if (fact.quando === 'ontem' && !/ontem/i.test(payload.body)) continue
     return { payload, txId: fact.txId }
   }
@@ -146,7 +145,7 @@ function topicText({ input, args, narrated }) {
     { scene: 'push-nada', slots: {} },
   ]
   const topic = restedTopic(topics, args.recent)
-  return { payload: composePush({ ...args, ...topic }), txId: null }
+  return { payload: compose({ ...args, ...topic }), txId: null }
 }
 
 /** Log so com o codigo do erro: nunca valor, texto, loja nem nome (Pitfall 12). */
@@ -168,7 +167,7 @@ function logError(where, err) {
  *
  * `loadDue` le contas, pagamentos e compromissos (server/src/ai/snapshot.js). Sem ele, so as faturas
  * sao avisadas. `loadSnapshot` e o `load` do mesmo leitor, para o assunto dos avisos aleatorios; sem
- * ele sai a fala do nada. `oincState` guarda o que ja saiu (server/src/ai/state.js).
+ * ele sai a fala do nada. `compose` e o montador do texto (padrao composePush; os testes trocam por um espiao). `oincState` guarda o que ja saiu (server/src/ai/state.js).
  * @param {{
  *   repo: ReturnType<typeof import('./repo.js').createRepo>,
  *   sender: { sendToFids(fids: string[], payload: object): Promise<{ sent: number, dead: number, failed: number }> },
@@ -180,9 +179,19 @@ function logError(where, err) {
  *     read(args: { hid: string, person: string }): Promise<{ pushRecent: string[], rejected: string[] }>,
  *     addPushRecent(args: { hid: string, person: string, keys: string[] }): Promise<{ ok: boolean }>,
  *   },
+ *   compose?: typeof composePush,
  * }} deps
  */
-export function createNotifier({ repo, sender, now = () => new Date(), config = {}, loadDue, loadSnapshot, oincState }) {
+export function createNotifier({
+  repo,
+  sender,
+  now = () => new Date(),
+  config = {},
+  loadDue,
+  loadSnapshot,
+  oincState,
+  compose = composePush,
+}) {
   const defaults = readPushConfig()
   const maxPerDay = Number.isInteger(config.maxPerDay) && config.maxPerDay >= 1 ? config.maxPerDay : defaults.maxPerDay
   const dueHour =
@@ -265,7 +274,7 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
    * para o proximo check tentar de novo; no retido ele volta a pendente. FID morto nao apaga o
    * marcador (o sender ja apaga o registro).
    */
-  async function dispatch({ hid, person, id, marker, tone, stage, row, ready, excludeFid, held = false, at = now() }) {
+  async function dispatch({ hid, person, id, marker, tone, gender, stage, row, ready, excludeFid, held = false, at = now() }) {
     // Teto diario por pessoa: passou do teto, o marcador vira `teto` e nada sai.
     if (await overDailyCap(hid, person, marker.kind, at)) {
       await repo.updateEvent(id, { status: 'teto' })
@@ -280,7 +289,7 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
       return { sent: 0, status: 'sem-aparelho' }
     }
 
-    const payload = ready ?? (stage ? dueText({ stage, person, tone, id }) : limitText({ marker, row, person, tone, id }))
+    const payload = ready ?? (stage ? dueText({ stage, gender, tone, id, compose }) : limitText({ marker, row, gender, tone, id, compose }))
     let result
     try {
       result = await sender.sendToFids(fids, {
@@ -312,7 +321,7 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
    * Reivindica o marcador ja com o status da decisao e envia quando for o caso. Desligado nao
    * entrega depois; retido espera o silencio acabar (D-21). Sem texto no marcador.
    */
-  async function claimAndDeliver({ hid, person, id, marker, decision, tone, stage, row, ready, excludeFid, at }) {
+  async function claimAndDeliver({ hid, person, id, marker, decision, tone, gender, stage, row, ready, excludeFid, at }) {
     if (decision === 'desligado' || decision === 'reter') {
       const status = decision === 'desligado' ? 'desligado' : 'pendente'
       return { claimed: await repo.claimEvent(id, { ...marker, status }), sent: 0 }
@@ -320,7 +329,7 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
     if (decision !== 'enviar' || !(await repo.claimEvent(id, { ...marker, status: 'enviando' }))) {
       return { claimed: false, sent: 0 }
     }
-    const out = await dispatch({ hid, person, id, marker, tone, stage, row, ready, excludeFid, at })
+    const out = await dispatch({ hid, person, id, marker, tone, gender, stage, row, ready, excludeFid, at })
     return { claimed: true, sent: out.sent }
   }
 
@@ -389,7 +398,7 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
       })
 
       const row = rows.find((r) => r.categoryId === event.categoryId)
-      const out = await claimAndDeliver({ hid, person, id: event.id, marker, decision, tone: settings.tone, row, excludeFid, at })
+      const out = await claimAndDeliver({ hid, person, id: event.id, marker, decision, tone: settings.tone, gender: genderFor(person, settings.household), row, excludeFid, at })
       if (out.claimed) summary.claimed++
       summary.sent += out.sent
     }
@@ -431,7 +440,7 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
         createdAt: at,
       }
       const decision = deliveryDecision({ prefs, kind: event.kind, faturaEnabled: settings.faturaEnabled, now: at })
-      const out = await claimAndDeliver({ hid, person, id: event.id, marker, decision, tone: settings.tone, stage, at })
+      const out = await claimAndDeliver({ hid, person, id: event.id, marker, decision, tone: settings.tone, gender: genderFor(person, settings.household), stage, at })
       if (out.claimed) summary.claimed++
       summary.sent += out.sent
     }
@@ -443,22 +452,22 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
    * (D-35); no sem filtro os dados do mes sao carregados para achar o assunto. Os recentes da pessoa
    * evitam repetir fala e compra.
    */
-  async function spontaneousText({ hid, person, tone, id }) {
+  async function spontaneousText({ hid, person, tone, gender, id }) {
     const state = oincState ? await oincState.read({ hid, person }) : null
     const recent = state?.pushRecent ?? []
     const args = {
       tone,
-      gender: GENDER[person] ?? null,
+      gender,
       seed: id,
       recent: recent.filter((k) => !k.startsWith(TX_KEY)),
       rejected: state?.rejected ?? [],
     }
     if (tone === 'suave' || tone === 'direto' || !loadSnapshot) {
-      return { payload: composePush({ ...args, scene: 'push-nada' }), txId: null }
+      return { payload: compose({ ...args, scene: 'push-nada' }), txId: null }
     }
     const { input } = await loadSnapshot({ hid, person })
     const narrated = recent.filter((k) => k.startsWith(TX_KEY)).map((k) => k.slice(TX_KEY.length))
-    return topicText({ input, args, narrated })
+    return topicText({ input, args, narrated, compose })
   }
 
   /**
@@ -484,8 +493,9 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
     if (await repo.eventExists(event.id)) return summary
 
     summary.events = 1
-    const { tone } = await repo.readSettings(hid, person)
-    const { payload, txId } = await spontaneousText({ hid, person, tone, id: event.id })
+    const { tone, household } = await repo.readSettings(hid, person)
+    const gender = genderFor(person, household)
+    const { payload, txId } = await spontaneousText({ hid, person, tone, gender, id: event.id })
     // So ids: a vaga, a fala e a compra narrada.
     const marker = {
       ownerId: hid,
@@ -499,7 +509,7 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
       dayKey: eventDayKey(at),
       createdAt: at,
     }
-    const out = await claimAndDeliver({ hid, person, id: event.id, marker, decision: 'enviar', tone, ready: payload, at })
+    const out = await claimAndDeliver({ hid, person, id: event.id, marker, decision: 'enviar', tone, gender, ready: payload, at })
     if (out.claimed) summary.claimed++
     summary.sent += out.sent
     // So o que chegou a um aparelho conta como dito: a falha transitoria tenta de novo na mesma faixa.
@@ -597,7 +607,7 @@ export function createNotifier({ repo, sender, now = () => new Date(), config = 
           if (!won) continue
           const stage = stages.get(marker.id)
           const row = ready.rows.get(marker.id)
-          const out = await dispatch({ hid, person, id: marker.id, marker, tone: settings.tone, stage, row, held: true, at })
+          const out = await dispatch({ hid, person, id: marker.id, marker, tone: settings.tone, gender: genderFor(person, settings.household), stage, row, held: true, at })
           summary.sent += out.sent
         }
       } catch (err) {

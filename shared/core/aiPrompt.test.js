@@ -427,3 +427,62 @@ test('keepsBase e looseSuffix', () => {
   assert.equal(prompt.looseSuffix('Mentira uxo.'), true)
   assert.equal(prompt.looseSuffix('Que mentirozuxo, safaduxa.'), false)
 })
+
+// ---------------------------------------------------------------------------------------------
+// Genero do perfil e modo sozinho (fase 8, D-04)
+// ---------------------------------------------------------------------------------------------
+
+test('gender indefinido: o pedido e o de hoje, derivado da area, byte a byte', () => {
+  for (const person of ['ele', 'ela', undefined]) {
+    const derived = person === 'ele' ? 'm' : person === 'ela' ? 'f' : null
+    assert.deepEqual(ask({ person }), ask({ person, gender: derived }))
+    assert.deepEqual(ask({ person }), ask({ person, solo: false }))
+    assert.deepEqual(
+      buildRefillMessages({ cena: 'delivery', person }),
+      buildRefillMessages({ cena: 'delivery', person, gender: derived, solo: false }),
+    )
+    assert.deepEqual(examplesFor({ ...BASE, person }), examplesFor({ ...BASE, person, gender: derived }))
+  }
+  assert.match(ask()[0].content, /app em que um casal controla o dinheiro/)
+})
+
+test('gender m ou f usa o leitor do genero (mesmo no slot trocado) e nulo ou x usa o leitor desconhecido', () => {
+  assert.match(ask({ person: 'ele', gender: 'f' })[0].content, /é uma mulher/)
+  assert.match(ask({ person: 'ela', gender: 'm' })[0].content, /é um homem/)
+  for (const gender of [null, 'x']) {
+    for (const person of ['ele', 'ela']) {
+      const sys = ask({ person, gender })[0].content
+      assert.match(sys, /não sabe o gênero/)
+      assert.doesNotMatch(sys, /é um homem|é uma mulher/)
+      const refill = buildRefillMessages({ cena: 'delivery', person, gender })[0].content
+      assert.match(refill, /não sabe o gênero/)
+    }
+  }
+  assert.match(buildRefillMessages({ cena: 'delivery', person: 'ele', gender: 'f' })[0].content, /mulher/)
+})
+
+test('examplesFor com gender: o genero do perfil filtra, e nulo so aceita falas x', () => {
+  const fem = examplesFor({ ...BASE, person: 'ele', gender: 'f' }).join('\n')
+  assert.doesNotMatch(fem, /magreluxo/)
+  assert.match(fem, /minha filha/)
+  for (const gender of [null, 'x']) {
+    const neutro = examplesFor({ ...BASE, person: 'ele', gender }).join('\n')
+    assert.doesNotMatch(neutro, /magreluxo|minha filha/)
+    assert.ok(neutro.length > 0)
+  }
+})
+
+test('solo troca a apresentacao para uma pessoa e mais nada do pedido muda', () => {
+  for (const [couple, solo] of [
+    [ask(), ask({ solo: true })],
+    [buildRefillMessages({ cena: 'delivery' }), buildRefillMessages({ cena: 'delivery', solo: true })],
+  ]) {
+    assert.match(solo[0].content, /ajuda uma pessoa a controlar o próprio dinheiro/)
+    assert.doesNotMatch(solo[0].content.split('\n')[0], /casal/)
+    assert.equal(
+      solo[0].content.split('\n').slice(1).join('\n'),
+      couple[0].content.split('\n').slice(1).join('\n'),
+    )
+    assert.deepEqual(solo[1], couple[1])
+  }
+})

@@ -144,12 +144,31 @@ const SOFT_SCENES = Object.freeze([
   'meta-status', 'porquinho-encheu', 'porquinho-sacou', 'porquinho-recorde', 'porquinho-status',
 ])
 
-/** Pessoa que le, pelo perfil (so o genero muda apelido e adjetivo). */
+/** Pessoa que le, pelo genero do perfil (so o genero muda apelido e adjetivo). */
 const READER_TEXT = Object.freeze({
-  ele: 'Quem está lendo é um homem: use o masculino em apelidos e adjetivos.',
-  ela: 'Quem está lendo é uma mulher: use o feminino em apelidos e adjetivos.',
+  m: 'Quem está lendo é um homem: use o masculino em apelidos e adjetivos.',
+  f: 'Quem está lendo é uma mulher: use o feminino em apelidos e adjetivos.',
 })
 const READER_UNKNOWN = 'Você não sabe o gênero de quem lê: use apelidos e adjetivos que sirvam para qualquer pessoa.'
+
+/** Apresentacao do OINC: casal (padrao) ou pessoa sozinha. */
+const INTRO_COUPLE = 'Você é o OINC, o porquinho-cofre do Coinc, app em que um casal controla o dinheiro.'
+const INTRO_SOLO = 'Você é o OINC, o porquinho-cofre do Coinc, app que ajuda uma pessoa a controlar o próprio dinheiro.'
+
+/**
+ * Genero de quem le. `gender` indefinido volta a derivar da area (ele m, ela f: casal sem perfil); m e f
+ * valem como vieram; qualquer outro valor definido (nulo ou x) e neutro e vira nulo.
+ * @param {unknown} gender
+ * @param {unknown} person
+ * @returns {'m' | 'f' | null}
+ */
+function readerGender(gender, person) {
+  if (gender === undefined) return person === 'ele' ? 'm' : person === 'ela' ? 'f' : null
+  return gender === 'm' || gender === 'f' ? gender : null
+}
+
+/** @param {'m' | 'f' | null} gender */
+const readerText = (gender) => (gender === null ? READER_UNKNOWN : READER_TEXT[gender])
 
 /** Persona de cada tom. Suave e direto seguem a voz de hoje (D-35); a voz nova e so do sem filtro. */
 const PERSONA = Object.freeze({
@@ -260,15 +279,17 @@ function fillTemplate(template, slots) {
  * filtro: primeiro ate 3 falas aprovadas pelo voto na mesma cena (`liked`, texto ou `{ text, cena }`),
  * depois falas aprovadas dos lotes 2 a 4 do banco, da mesma cena, no genero de quem le e so com encaixes que o
  * fato tem, ate 5 no total. A semente apenas gira a lista (D-08). Cena sem fala nem voto: lista vazia.
- * @param {{ cena: string, person?: string | null, slots?: Record<string, string>, liked?: ReadonlyArray<unknown> | null,
+ * `gender` (m, f ou nulo) vem do perfil do grupo; indefinido deriva da area (ele m, ela f) e nulo so
+ * aceita falas x.
+ * @param {{ cena: string, person?: string | null, gender?: 'm' | 'f' | 'x' | null, slots?: Record<string, string>, liked?: ReadonlyArray<unknown> | null,
  *   seed?: number, tone?: string, bank?: Record<string, ReadonlyArray<any>> | null, conds?: ReadonlyArray<string> | null }} args
  * @returns {string[]}
  */
-export function examplesFor({ cena, person, slots, liked, seed = 0, tone = 'sem-filtro', bank, conds } = /** @type {any} */ ({})) {
+export function examplesFor({ cena, person, gender: profileGender, slots, liked, seed = 0, tone = 'sem-filtro', bank, conds } = /** @type {any} */ ({})) {
   const t = toneOf(tone)
   if (t !== 'sem-filtro') return [...STYLE_EXAMPLES[t]]
   const have = slots && typeof slots === 'object' ? slots : {}
-  const gender = person === 'ele' ? 'm' : person === 'ela' ? 'f' : null
+  const gender = readerGender(profileGender, person)
   const source = bank && typeof bank === 'object' ? bank : OINC_LINES
   /** @type {string[]} */
   const out = []
@@ -312,16 +333,17 @@ export function examplesFor({ cena, person, slots, liked, seed = 0, tone = 'sem-
  * aqui (dado nao vira instrucao); so o tom, o tamanho, o genero e os exemplos.
  * @param {'suave' | 'direto' | 'sem-filtro'} tone
  * @param {'curta' | 'longa'} length
- * @param {string | undefined} person
+ * @param {'m' | 'f' | null} gender
  * @param {ReadonlyArray<string>} examples
  * @param {ReturnType<typeof speechPlan>} plan
+ * @param {boolean} solo
  * @returns {string}
  */
-function systemText(tone, length, person, examples, plan) {
+function systemText(tone, length, gender, examples, plan, solo) {
   const wild = tone === 'sem-filtro'
-  const reader = person === 'ele' || person === 'ela' ? READER_TEXT[person] : READER_UNKNOWN
+  const reader = readerText(gender)
   const lines = [
-    'Você é o OINC, o porquinho-cofre do Coinc, app em que um casal controla o dinheiro.',
+    solo ? INTRO_SOLO : INTRO_COUPLE,
     PERSONA[tone],
     'Comente só o fato do bloco: diga o que aconteceu, sem inventar nada, e faça sentido antes de ter graça. Uma piada só, e toda palavra tem de ter a ver com o fato.',
     'Se o fato é de uma categoria, entenda o tipo pelo nome e faça a piada desse tipo: lazer é rolê e diversão, nunca comida; transporte é carro e corrida; assinatura é série que ninguém vê.',
@@ -363,15 +385,16 @@ function systemText(tone, length, person, examples, plan) {
 /**
  * Mensagens para o provedor: uma de sistema (por tom) e uma de usuario (situacao em uma frase, o fato
  * entre as marcas e o pedido final). Em suave e direto os exemplos sao sempre os de STYLE_EXAMPLES,
- * qualquer que seja `examples` (D-35).
- * @param {{ tone: string, fact: any, examples?: ReadonlyArray<string> | null, person?: string, length?: string, situation?: string,
- *   plan?: ReturnType<typeof speechPlan> }} args
+ * qualquer que seja `examples` (D-35). `gender` (m, f ou nulo) vem do perfil e indefinido deriva de
+ * `person`; `solo` troca a apresentacao para uma pessoa so.
+ * @param {{ tone: string, fact: any, examples?: ReadonlyArray<string> | null, person?: string, gender?: 'm' | 'f' | 'x' | null,
+ *   solo?: boolean, length?: string, situation?: string, plan?: ReturnType<typeof speechPlan> }} args
  * @returns {Array<{ role: 'system' | 'user', content: string }>}
  */
-export function buildMessages({ tone, fact, examples, person, length, situation, plan }) {
+export function buildMessages({ tone, fact, examples, person, gender, solo, length, situation, plan }) {
   const t = toneOf(tone)
   const len = length === 'longa' || length === 'curta' ? length : lengthFor(fact)
-  const system = systemText(t, len, person, Array.isArray(examples) ? examples : [], plan ?? null)
+  const system = systemText(t, len, readerGender(gender, person), Array.isArray(examples) ? examples : [], plan ?? null, solo === true)
   const sentence =
     typeof situation === 'string' && Object.prototype.hasOwnProperty.call(SITUATION_TEXT, situation)
       ? /** @type {Record<string, string>} */ (SITUATION_TEXT)[situation]
@@ -394,16 +417,17 @@ export function buildMessages({ tone, fact, examples, person, length, situation,
  * por linha, com marcas de encaixe no lugar dos dados. Nenhum fato vai neste pedido, e os exemplos sao
  * modelos com encaixes (quem chama nunca manda fala ja preenchida). Cena fora do catalogo nao vira
  * texto do pedido, e marca de encaixe fora do formato e descartada.
- * @param {{ cena: string, examples?: ReadonlyArray<string> | null, person?: string | null,
- *   slots?: ReadonlyArray<string> | null }} args
+ * `gender` e `solo` funcionam como em buildMessages.
+ * @param {{ cena: string, examples?: ReadonlyArray<string> | null, person?: string | null, gender?: 'm' | 'f' | 'x' | null,
+ *   solo?: boolean, slots?: ReadonlyArray<string> | null }} args
  * @returns {Array<{ role: 'system' | 'user', content: string }>}
  */
-export function buildRefillMessages({ cena, examples, person, slots }) {
+export function buildRefillMessages({ cena, examples, person, gender, solo, slots }) {
   const known = Object.prototype.hasOwnProperty.call(OINC_SCENES, cena) ? OINC_SCENES[cena] : null
   const marks = (Array.isArray(slots) ? slots : (known?.slots ?? [])).filter((s) => /^[a-z]+$/.test(s))
-  const reader = person === 'ele' || person === 'ela' ? READER_TEXT[person] : READER_UNKNOWN
+  const reader = readerText(readerGender(gender, person))
   const lines = [
-    'Você é o OINC, o porquinho-cofre do Coinc, app em que um casal controla o dinheiro.',
+    solo === true ? INTRO_SOLO : INTRO_COUPLE,
     PERSONA['sem-filtro'],
     FORMATS,
     'Escreva modelos de fala para usar depois: até cinco falas diferentes sobre a cena pedida, uma por linha, sem numeração, título ou comentário. Uma tirada só em cada uma.',

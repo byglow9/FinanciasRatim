@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { buildFacts, factOfTransaction } from '../../../shared/core/oincFacts.js'
+import { genderFor, isSolo } from '../../../shared/core/household.js'
 import { ADAPT_TEMPERATURE, TEMPERATURE, buildMessages, examplesFor, keepsBase, looseSuffix, maxTokens, promptFact, speechContext, speechPlan } from '../../../shared/core/aiPrompt.js'
 import { findLeaks } from '../../../shared/core/aiPrivacy.js'
 import { validateSpeech } from '../../../shared/core/aiValidate.js'
@@ -41,11 +42,14 @@ function newest(txs) {
 
 /**
  * Rotulo da outra aba para a validacao (a fala nunca cita a outra pessoa): area1 e ele, area2 e ela.
+ * No modo sozinho nao ha outra pessoa e a lista fica vazia.
  * @param {'ele' | 'ela'} person
  * @param {{ area1?: string, area2?: string } | undefined} tabNames
+ * @param {boolean} [solo]
  * @returns {string[]}
  */
-function partnerLabelsOf(person, tabNames) {
+function partnerLabelsOf(person, tabNames, solo = false) {
+  if (solo) return []
   const label = person === 'ele' ? tabNames?.area2 : tabNames?.area1
   return typeof label === 'string' && label.trim() !== '' ? [label.trim()] : []
 }
@@ -231,6 +235,9 @@ export function createSpeech({
     const snap = await snapshot.load({ hid, person, fresh: FRESH_SITUATIONS.includes(situation) })
     const input = { ...snap.input, person }
     const tone = snap.tone
+    // Genero e modo vem do perfil do grupo; sem perfil (casal legado) ele e m e ela e f.
+    const gender = genderFor(person, snap.household)
+    const solo = isSolo(snap.household)
     const defs = Array.isArray(input.categoryDefs) ? input.categoryDefs : []
     // categoryId so vale se a categoria existe para a pessoa; desconhecido e descartado em silencio.
     const category = typeof categoryId === 'string' ? defs.find((d) => d.id === categoryId) : undefined
@@ -263,7 +270,7 @@ export function createSpeech({
 
     const ctx = speechContext(fact, {
       tone,
-      partnerLabels: partnerLabelsOf(person, snap.tabNames),
+      partnerLabels: partnerLabelsOf(person, snap.tabNames, solo),
       requireProfanity: config.requireProfanity === true,
     })
     const memory = await memoryOf(state, { hid, person }, fact)
@@ -273,6 +280,7 @@ export function createSpeech({
       liked: memory.liked,
       cena: fact.cena,
       person,
+      gender,
       slots: fact.slots,
       conds: fact.conds,
       tone,
@@ -286,6 +294,8 @@ export function createSpeech({
       fact,
       examples,
       person,
+      gender,
+      solo,
       length: ctx.length,
       situation: PROMPT_SITUATION[key],
       plan,

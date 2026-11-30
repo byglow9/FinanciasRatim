@@ -19,6 +19,8 @@ import { buildFacts, factOfTransaction } from '../../shared/core/oincFacts.js'
 import { OINC_SCENES } from '../../shared/core/oincScenes.js'
 import { OINC_LINES } from '../../shared/core/oincLines.js'
 import { createFakeFirestore } from './_fake-firestore.js'
+import { createRefill } from '../src/ai/refill.js'
+import { readAiConfig as readConfig } from '../src/ai/config.js'
 
 // Testes HTTP da fala por IA com snapshot, provedor e fetch injetados (sem rede, sem Firestore).
 const ORIGIN = 'https://app.exemplo.test'
@@ -86,7 +88,8 @@ function fakeSnapshot() {
         },
         reads: 3,
         tone: 'sem-filtro',
-        tabNames: { area1: 'Nirigue', area2: 'Nirigua' },
+        tabNames: this.tabNames ?? { area1: 'Nirigue', area2: 'Nirigua' },
+        household: this.household,
       }
     },
   }
@@ -1095,5 +1098,172 @@ describe('ai fala', () => {
       const c = readAiConfig({ ...base, AI_CF_ACCOUNT_ID: bad }, { warn() {} })
       assert.equal(c.providers.length, 0, bad)
     }
+  })
+})
+
+// Genero do perfil e modo sozinho na fala e na reposicao (fase 8, D-04). Sem HTTP: a fala e a
+// reposicao sao chamadas direto, com o snapshot e o perfil falsos.
+describe('ai: genero do perfil e modo sozinho', () => {
+  const profile = (eleGender, mode = 'casal', elaGender = 'f') => ({
+    mode,
+    members: { ele: { name: 'A', gender: eleGender }, ela: mode === 'sozinho' ? null : { name: 'B', gender: elaGender } },
+    createdByUid: 'u1',
+  })
+
+  const LINE_M = 'Mais um {loja}, magreluxo, o cofre chora.'
+  const LINE_F = 'Mais um {loja}, minha filha, o cofre chora.'
+  const LINE_X = 'Mais um {loja} e o fogão virou enfeite.'
+  const BANK_G = {
+    delivery: [
+      { id: 'delivery-m', t: LINE_M, g: 'm', lote: 2 },
+      { id: 'delivery-f', t: LINE_F, g: 'f', lote: 2 },
+      { id: 'delivery-x', t: LINE_X, g: 'x', lote: 2 },
+    ],
+  }
+
+  const build = ({ household, tabNames, replies = [GOOD] } = {}) => {
+    const log = captureLog()
+    const config = readConfig(AI_ENV, log)
+    const requests = []
+    const queue = [...replies]
+    const fetchFn = async (_url, init) => {
+      requests.push(JSON.parse(init.body))
+      const next = queue.length > 1 ? queue.shift() : queue[0]
+      return new Response(JSON.stringify({ choices: [{ message: { content: next } }] }), { status: 200 })
+    }
+    const chain = createChain({ providers: createProviders(config, { fetch: fetchFn }), config, now: () => NOW, log })
+    const snapshot = fakeSnapshot()
+    snapshot.household = household
+    snapshot.tabNames = tabNames
+    // Os lancamentos do snapshot falso sao do ele: acompanham a pessoa pedida.
+    const load = snapshot.load.bind(snapshot)
+    snapshot.load = async (args) => {
+      const out = await load(args)
+      out.input.transactions = out.input.transactions.map((t) => ({ ...t, person: args.person }))
+      return out
+    }
+    const speech = createSpeech({ snapshot, providers: chain, config, budget: null, cache: null, log, bank: BANK_G, state: null })
+    return { speech, requests }
+  }
+  const promptText = (request) => request.messages.map((m) => m.content).join('\n')
+  const ask = async (opts, person = 'ele') => {
+    const { speech, requests } = build(opts)
+    const out = await speech.generate({ hid: 'casalA', person, situation: 'lancamento' })
+    return { out, requests, prompt: requests.length > 0 ? promptText(requests[0]) : '' }
+  }
+
+  test('casal legado (sem perfil): ele fala no masculino e ela no feminino, com a apresentacao de casal', async () => {
+    const ele = await ask({}, 'ele')
+    assert.match(ele.prompt, /é um homem/)
+    assert.match(ele.prompt, /app em que um casal controla o dinheiro/)
+    assert.doesNotMatch(ele.prompt, /minha filha/)
+    const ela = await ask({}, 'ela')
+    assert.match(ela.prompt, /é uma mulher/)
+    assert.doesNotMatch(ela.prompt, /magreluxo/)
+  })
+
+  test('o genero vem do perfil, nao do slot: feminino no slot ele e masculino no slot ela', async () => {
+    const ele = await ask({ household: profile('f', 'casal', 'm') }, 'ele')
+    assert.match(ele.prompt, /é uma mulher/)
+    assert.doesNotMatch(ele.prompt, /magreluxo/)
+    const ela = await ask({ household: profile('f', 'casal', 'm') }, 'ela')
+    assert.match(ela.prompt, /é um homem/)
+    assert.doesNotMatch(ela.prompt, /minha filha/)
+  })
+
+  test('neutro usa o leitor desconhecido e so exemplos sem genero, nos dois slots', async () => {
+    for (const person of ['ele', 'ela']) {
+      const { prompt, out } = await ask({ household: profile('x', 'casal', 'x') }, person)
+      assert.equal(out.text, GOOD)
+      assert.match(prompt, /não sabe o gênero/)
+      assert.doesNotMatch(prompt, /é um homem|é uma mulher/)
+      assert.doesNotMatch(prompt, /magreluxo|minha filha/)
+      assert.match(prompt, /fogão virou enfeite/)
+    }
+  })
+
+  test('modo sozinho: a apresentacao fala de uma pessoa e a fala nunca cita a outra aba', async () => {
+    const tabNames = { area1: 'Maria', area2: 'Nirigua' }
+    const citing = 'Mais um iFood, seu trouxa. A Nirigua nunca faria isso, viu.'
+    // Casal: citar a outra aba reprova a fala.
+    const couple = await ask({ household: profile('f'), tabNames, replies: [citing] })
+    assert.equal(couple.out.text, null)
+    // Sozinho: nao ha outra aba, os rotulos ficam vazios na validacao e o prompt muda a introducao.
+    const solo = await ask({ household: profile('f', 'sozinho'), tabNames, replies: [citing] })
+    assert.equal(solo.out.text, citing)
+    assert.match(solo.prompt, /ajuda uma pessoa a controlar o próprio dinheiro/)
+    assert.doesNotMatch(solo.prompt.split('\n')[0], /casal/)
+    assert.doesNotMatch(solo.prompt, /Nirigua|Maria/, 'nome de aba nunca vai ao provedor')
+  })
+
+  describe('reposicao do acervo', () => {
+    const REPLY = 'Mais um {loja} e o cofre já nasceu apertado, mano.\nO {loja} te ama e o bucho do porco chora.'
+
+    function setup({ household, throws = false } = {}) {
+      const log = captureLog()
+      const config = readConfig(AI_ENV, log)
+      const requests = []
+      const fetchFn = async (_url, init) => {
+        requests.push(JSON.parse(init.body))
+        return new Response(JSON.stringify({ choices: [{ message: { content: REPLY } }] }), { status: 200 })
+      }
+      const chain = createChain({ providers: createProviders(config, { fetch: fetchFn }), config, now: () => NOW, log })
+      const memory = createMemoryDb()
+      const state = createOincState({ db: memory, now: () => NOW, log })
+      const budget = createBudget({ db: createMemoryDb(), config, now: () => NOW, log })
+      const loadHousehold = async () => {
+        if (throws) throw new Error('falha')
+        return household ?? null
+      }
+      const refill = createRefill({ state, providers: chain, budget, config, now: () => NOW, log, bank: BANK_G, loadHousehold })
+      return { refill, requests, state }
+    }
+    const run = async (opts, person = 'ele') => {
+      const ctx = setup(opts)
+      const out = await ctx.refill.refill({ hid: 'casalA', person, cena: 'delivery' })
+      const saved = (await ctx.state.read({ hid: 'casalA', person })).generated
+      return { ...ctx, out, saved, prompt: ctx.requests[0] ? promptText(ctx.requests[0]) : '' }
+    }
+
+    test('casal legado: ele grava g m e ela grava g f, com os exemplos do genero', async () => {
+      const ele = await run({}, 'ele')
+      assert.ok(ele.out.novas > 0)
+      assert.match(ele.prompt, /é um homem/)
+      assert.doesNotMatch(ele.prompt, /minha filha/)
+      assert.match(ele.prompt, /app em que um casal controla o dinheiro/)
+      const ela = await run({}, 'ela')
+      assert.match(ela.prompt, /é uma mulher/)
+      assert.doesNotMatch(ela.prompt, /magreluxo/)
+    })
+
+    test('neutro usa o leitor desconhecido, so exemplos x e as falas geradas valem para o neutro', async () => {
+      const { prompt, out, saved } = await run({ household: profile('x') }, 'ele')
+      assert.ok(out.novas > 0)
+      assert.equal(saved.length, out.novas)
+      assert.match(prompt, /não sabe o gênero/)
+      assert.doesNotMatch(prompt, /magreluxo|minha filha/)
+      assert.match(prompt, /fogão virou enfeite/)
+    })
+
+    test('genero feminino num slot ele usa o leitor feminino e os exemplos f', async () => {
+      const { prompt } = await run({ household: profile('f') }, 'ele')
+      assert.match(prompt, /é uma mulher/)
+      assert.doesNotMatch(prompt, /magreluxo/)
+    })
+
+    test('modo sozinho troca a apresentacao do pedido de reposicao', async () => {
+      const { prompt } = await run({ household: profile('x', 'sozinho') }, 'ele')
+      assert.match(prompt, /ajuda uma pessoa a controlar o próprio dinheiro/)
+      assert.doesNotMatch(prompt.split('\n')[0], /casal/)
+    })
+
+    test('slot invalido ou perfil que nao carrega nao geram pedido', async () => {
+      const bad = await run({}, 'porquinho')
+      assert.deepEqual(bad.out, { novas: 0 })
+      assert.equal(bad.requests.length, 0)
+      const fail = await run({ throws: true }, 'ele')
+      assert.deepEqual(fail.out, { novas: 0 })
+      assert.equal(fail.requests.length, 0)
+    })
   })
 })

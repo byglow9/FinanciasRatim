@@ -4,6 +4,7 @@ import { createCache } from './cache.js'
 import { readAiConfig } from './config.js'
 import { createChain, createProviders } from './providers.js'
 import { createRefill } from './refill.js'
+import { loadHousehold } from '../household.js'
 import { createAiRouter } from './routes.js'
 import { createSnapshotLoader } from './snapshot.js'
 import { createOincState } from './state.js'
@@ -43,7 +44,7 @@ export function createAiFeature({
   // Freio de rajada por usuario com o limitador proprio.
   const limiter = createLimiter({ max: config.burstPerMin, windowMs: 60_000, now: () => now().getTime() })
   // Reposicao do acervo (D-11): mesma cadeia e mesmo teto da pessoa que a fala ao vivo.
-  const refill = createRefill({ state, providers: chain, budget, config, now, log })
+  const refill = createRefill({ state, providers: chain, budget, config, now, log, loadHousehold: (hid) => loadHousehold(db, hid) })
   const router = createAiRouter({ speech, config, db, state, limiter, refill, log })
   return { mounts: [{ path: '/api/vintem', router }], speech, chain, config }
 }

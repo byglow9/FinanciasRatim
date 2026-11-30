@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { TEMPERATURE, buildRefillMessages } from '../../../shared/core/aiPrompt.js'
 import { normalizeSpeech, validateSpeech } from '../../../shared/core/aiValidate.js'
 import { dayKeyOf } from '../../../shared/core/dayKey.js'
+import { genderFor, isSolo } from '../../../shared/core/household.js'
 import { BRAND_DICTIONARY } from '../../../shared/core/insights.js'
 import { OINC_LINES, findLine } from '../../../shared/core/oincLines.js'
 import { LAUGH_RE, SMOKE_RE, checkLine, isNearCopy } from '../../../shared/core/oincRules.js'
@@ -22,7 +23,8 @@ const MAX_LIKED = 3
 const EXAMPLE_LOTS = Object.freeze([2, 3])
 /** Limite de tokens para as falas de um pedido (antes do fator de quem raciocina). */
 const REFILL_TOKENS = 400
-const GENDER = Object.freeze({ ele: 'm', ela: 'f' })
+/** Slots validos: o genero das falas vem do perfil do grupo, nao do slot. */
+const SLOTS = Object.freeze(['ele', 'ela'])
 
 /** Marca de lista no comeco da linha ("1.", "2)", "-"). */
 const LIST_MARK = /^\s*(?:\d{1,2}[.)]|[-*•])\s+/u
@@ -34,10 +36,10 @@ const BRANDS = Object.freeze(BRAND_DICTIONARY.map((b) => b.label))
  * da IA (recusa, idioma, marca e afins, com os encaixes trocados por uma palavra neutra) e na do
  * acervo (checkLine), e nao pode ser quase copia do que ja existe nem das anteriores do mesmo pedido.
  * @param {string} reply
- * @param {{ cena: string, person: 'ele' | 'ela', corpus: ReadonlyArray<string> }} ctx
+ * @param {{ cena: string, gender: 'm' | 'f' | null, corpus: ReadonlyArray<string> }} ctx
  * @returns {Array<{ id: string, cena: string, text: string, lote: number }>}
  */
-function linesOf(reply, { cena, person, corpus }) {
+function linesOf(reply, { cena, gender, corpus }) {
   const speech = {
     length: /** @type {'curta' | 'longa'} */ (OINC_SCENES[cena].longa ? 'longa' : 'curta'),
     tone: 'sem-filtro',
@@ -52,7 +54,7 @@ function linesOf(reply, { cena, person, corpus }) {
     if (text === '' || text.endsWith(':')) continue
     if (!validateSpeech(text.replace(/\{[A-Za-z]+\}/g, 'isso'), speech).ok) continue
     const id = `g-${cena}-${createHash('sha256').update(text).digest('hex').slice(0, 8)}`
-    const line = { id, t: text, g: GENDER[person], risada: LAUGH_RE.test(text), fumo: SMOKE_RE.test(text), lote: 0 }
+    const line = { id, t: text, g: gender ?? 'x', risada: LAUGH_RE.test(text), fumo: SMOKE_RE.test(text), lote: 0 }
     if (checkLine({ line, cena }).length > 0) continue
     if (isNearCopy(text, seen)) continue
     seen.push(text)
@@ -65,10 +67,10 @@ function linesOf(reply, { cena, person, corpus }) {
  * Modelos com encaixes mandados como exemplo: primeiro as aprovadas pelo voto que sao modelo (do
  * acervo ou geradas), depois o acervo da cena. A fala aprovada ao vivo (id `ia-`) ja vem preenchida
  * com valor ou loja do casal e nunca entra aqui.
- * @param {{ cena: string, person: 'ele' | 'ela', current: any, bank: Record<string, ReadonlyArray<any>>, seed: number }} args
+ * @param {{ cena: string, gender: 'm' | 'f' | null, current: any, bank: Record<string, ReadonlyArray<any>>, seed: number }} args
  * @returns {string[]}
  */
-function examplesOf({ cena, person, current, bank, seed }) {
+function examplesOf({ cena, gender, current, bank, seed }) {
   const rejected = new Set(current.rejected)
   const fits = (/** @type {string} */ t) =>
     !/\d/.test(t) && needsOf(t).every((name) => OINC_SCENES[cena].slots.includes(name))
@@ -81,7 +83,7 @@ function examplesOf({ cena, person, current, bank, seed }) {
 
   const approved = (bank[cena] ?? [])
     .filter((l) => EXAMPLE_LOTS.includes(l.lote) && l.reescrita !== true && !l.se?.length && !rejected.has(l.id))
-    .filter((l) => (l.g === 'x' || l.g === GENDER[person]) && fits(l.t))
+    .filter((l) => (l.g === 'x' || l.g === gender) && fits(l.t))
     .map((l) => l.t)
   // A semente so gira a lista.
   const from = approved.length > 0 ? seed % approved.length : 0
@@ -106,9 +108,19 @@ function examplesOf({ cena, person, current, bank, seed }) {
  *   now?: () => Date,
  *   log?: { warn?: (line: string) => void },
  *   bank?: Record<string, ReadonlyArray<any>>,
+ *   loadHousehold?: (hid: string) => Promise<import('../../../shared/core/household.js').Household | null>,
  * }} deps
  */
-export function createRefill({ state, providers, budget, config = {}, now = () => new Date(), log = console, bank = OINC_LINES }) {
+export function createRefill({
+  state,
+  providers,
+  budget,
+  config = {},
+  now = () => new Date(),
+  log = console,
+  bank = OINC_LINES,
+  loadHousehold = async () => null,
+}) {
   return {
     /**
      * @param {{ hid: string, person: 'ele' | 'ela', cena: string }} args
@@ -117,26 +129,38 @@ export function createRefill({ state, providers, budget, config = {}, now = () =
     async refill({ hid, person, cena }) {
       const none = { novas: 0 }
       if (config.live === false || config.refill === false || !budget) return none
-      if (!Object.hasOwn(OINC_SCENES, cena) || !Object.hasOwn(GENDER, person)) return none
+      if (!Object.hasOwn(OINC_SCENES, cena) || !SLOTS.includes(person)) return none
       if (Array.isArray(config.providers) && config.providers.length === 0) return none
       if (typeof providers.available === 'function' && !providers.available()) return none
+
+      // Genero e modo do perfil do grupo, lidos antes de qualquer marca ou gasto: sem saber o genero a
+      // reposicao nao roda (cairia em falas do genero errado).
+      let household
+      try {
+        household = await loadHousehold(hid)
+      } catch {
+        log.warn?.('[ai] reposicao sem perfil do grupo')
+        return none
+      }
+      const gender = genderFor(person, household)
+      const solo = isSolo(household)
 
       const at = now()
       if (!(await state.claimRefill({ hid, person, cena, dayKey: dayKeyOf(at) })).ok) return none
       if (!(await budget.consume({ hid, person })).ok) return none
 
       const current = await state.read({ hid, person })
-      const examples = examplesOf({ cena, person, current, bank, seed: Math.floor(at.getTime() / 1000) })
+      const examples = examplesOf({ cena, gender, current, bank, seed: Math.floor(at.getTime() / 1000) })
       const corpus = [
         ...Object.values(bank).flatMap((lines) => lines.map((l) => l.t)),
         ...current.generated.map((g) => g.text),
         ...examples,
       ]
-      const usable = (/** @type {string} */ reply) => linesOf(reply, { cena, person, corpus })
+      const usable = (/** @type {string} */ reply) => linesOf(reply, { cena, gender, corpus })
 
       const factor = Math.max(1, Number(config.tokensFactor) || 1)
       const result = await providers.complete({
-        messages: buildRefillMessages({ cena, examples, person, slots: OINC_SCENES[cena].slots }),
+        messages: buildRefillMessages({ cena, examples, gender, solo, slots: OINC_SCENES[cena].slots }),
         maxTokens: Math.ceil(REFILL_TOKENS * factor),
         temperature: TEMPERATURE,
         // Resposta sem nenhuma fala aproveitavel cai no proximo provedor.

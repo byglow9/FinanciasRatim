@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 8
 current_phase_name: Visão do casal e multiusuário
 status: executing
-stopped_at: Completed 08-12-PLAN.md
-last_updated: "2026-11-30T20:02:39.331Z"
+stopped_at: Completed 08-13-PLAN.md
+last_updated: "2026-11-30T20:09:41.391Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 8 execution started
-state_head: fab213208991ce2f903cc23834bb93e879d83d11
+state_head: 2d8fcde8e8c627d56d5ab129bd51fc9f5308a900
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 179
-  completed_plans: 176
+  completed_plans: 177
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-11-17)
 ## Current Position
 
 Phase: 8 (Visão do casal e multiusuário) — EXECUTING
-Plan: 5 of 14
+Plan: 6 of 14
 Status: Ready to execute
 Last activity: 2026-11-27 — Phase 8 execution started
 Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .planning/phases/07.1-falas-do-oinc-com-qualidade/.continue-here.md
@@ -169,6 +169,7 @@ Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .pl
 | Phase 08 P02 | retomada | 3 tasks | 8 files |
 | Phase 08 P03 | 35min | 3 tasks | 11 files |
 | Phase 08 P12 | 2 sessoes | 4 tasks | 5 files |
+| Phase 08 P13 | 5min | 3 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -278,6 +279,7 @@ Recent decisions affecting current work:
 - [Phase 8]: [Phase 8] 08-03: servidor le configuracoes por settingsFor; casal legado le 3 documentos (perfil, settings/{hid}, main) e grupo com perfil nunca le o main
 - [Phase 8]: 08-12: o dono aprovou a politica de exclusao recomendada; o compartilhado fica com quem permanece, o ultimo membro apaga tudo, o OWNER_HID nunca sai pela interface
 - [Phase 8]: 08-12: o cenario de exclusao e conferido de novo na execucao do job; sem o par, vira ultimo membro
+- [Phase 08]: 08-13: motivo fixo rede somado aos tres do plano; aviso de saida na folha e no toast, com signOut sem espera; campos somente leitura durante o envio
 
 ### Pending Todos
 
@@ -312,8 +314,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T20:02:39.173Z
-Stopped at: Completed 08-12-PLAN.md
+Last session: 2026-11-30T20:09:41.233Z
+Stopped at: Completed 08-13-PLAN.md
 Resume file: None
 
 ## Pendências humanas abertas (24/11/2026)

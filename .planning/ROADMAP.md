@@ -584,7 +584,7 @@ Plans:
   2. O dono cria a conta do amigo por convite, e o amigo entra e vê apenas os próprios dados, sem acesso aos do casal
   3. A sincronização e os webhooks do banco funcionam por dono, sem misturar dados de pessoas diferentes
 
-**Plans**: 12/14 plans executed
+**Plans**: 13/14 plans executed
 **UI hint**: yes
 
 Plans:
@@ -617,7 +617,7 @@ Plans:
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 08-13-PLAN.md — Exclusão de conta na interface: reautenticação, confirmação digitada e saída (D-10)
+- [x] 08-13-PLAN.md — Exclusão de conta na interface: reautenticação, confirmação digitada e saída (D-10)
 
 **Wave 7** *(blocked on Wave 6 completion)*
 
@@ -636,4 +636,4 @@ Plans:
 | 5. Identidade Coinc, PWA e onboarding | 23/23 | Complete    | 2026-11-24 |
 | 6. Cartão de crédito | 18/20 | In Progress|  |
 | 7. Push e Vintém com IA | 19/19 | Complete (UAT em aberto) | 2026-11-27 |
-| 8. Visão do casal e multiusuário | 12/14 | In Progress|  |
+| 8. Visão do casal e multiusuário | 13/14 | In Progress|  |

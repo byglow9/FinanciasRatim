@@ -133,8 +133,11 @@ Efeitos da política que o dono deve conhecer antes de aprovar:
 
 ## 8. Resposta do dono
 
-_(Em branco. O portão de decisão do plano 08-12 preenche: "aprovo como está", ou o que mudar por cenário, em especial nos pontos da seção 7.)_
+**Resposta:** opção "recomendada" (manter o compartilhado com quem fica). O último membro apaga tudo. A conta do dono (`OWNER_HID`) não é apagada pela interface. Os dois pontos em aberto da seção 7 foram aceitos como estão:
 
-**Resposta:**
+1. Depois que o par sai, o grupo fica com um membro e o lugar vazio, sem convite novo nesta fase (se quem saiu foi o criador, ninguém mais convida).
+2. `savings` não guarda a pessoa, então o Porquinho fica inteiro com quem permanece.
 
-**Data:**
+Sem ajustes por cenário: a política das seções 2 a 4 vale como escrita.
+
+**Data:** 2026-11-30 (resposta dada pelo dono na sessão de execução do plano 08-12)

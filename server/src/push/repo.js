@@ -1,10 +1,9 @@
 import { Timestamp } from 'firebase-admin/firestore'
 import { DEFAULT_CATEGORY_DEFS, buildCategoryDefs } from '../../../shared/core/categories.js'
 import { normalizePersonConfig } from '../../../shared/core/limits.js'
-import { TONES } from '../../../shared/core/vintemPhrases.js'
+import { settingsFor, toneOf } from '../household.js'
 import { createPrefsStore } from './prefs.js'
 
-const SETTINGS = 'settings'
 const TRANSACTIONS = 'transactions'
 const LIMIT_ALERTS = 'limitAlerts'
 const EVENTS = 'pushEvents'
@@ -13,7 +12,6 @@ const CARDS = 'cards'
 const CARD_SETTINGS = 'cardSettings'
 const CONNECTIONS = 'bankConnections'
 
-const DEFAULT_TONE = 'sem-filtro'
 const DEFAULT_DAYS_BEFORE = 3
 // Codigo gRPC 6 (ALREADY_EXISTS) do create() do Firestore.
 const ALREADY_EXISTS = 6
@@ -88,15 +86,13 @@ function isAlreadyExists(err) {
 export function createRepo({ db, prefsStore = createPrefsStore(db) }) {
   return {
     /**
-     * Configuracoes do casal para a pessoa. settings/main so vale sem dono ou com dono igual ao casal;
-     * outro dono volta aos padroes (Admin SDK ignora regras).
+     * Configuracoes do grupo para a pessoa, lidas por settingsFor (settings/{hid}; o casal legado
+     * volta ao settings/main com o dono conferido; Admin SDK ignora regras).
      * @param {string} hid
      * @param {string} person
      */
     async readSettings(hid, person) {
-      const snap = await db.collection(SETTINGS).doc('main').get()
-      const raw = snap.exists ? snap.data() : null
-      const data = raw && (raw.ownerId == null || raw.ownerId === hid) ? raw : null
+      const { data, household } = await settingsFor(db, hid)
 
       let categoryDefs = DEFAULT_CATEGORY_DEFS
       if (data) {
@@ -105,7 +101,8 @@ export function createRepo({ db, prefsStore = createPrefsStore(db) }) {
       }
       const days = data?.daysBeforeDueDate
       return {
-        tone: TONES.includes(data?.vintemTone) ? data.vintemTone : DEFAULT_TONE,
+        tone: toneOf(data, household),
+        household,
         categoryDefs,
         personConfig: normalizePersonConfig(data?.personConfig?.[person]),
         // Interruptor legado "Avisos de vencimento": vira o tipo fatura (D-21); padrao ligado.

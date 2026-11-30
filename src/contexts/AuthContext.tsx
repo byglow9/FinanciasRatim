@@ -9,6 +9,10 @@ import { auth } from '@/lib/firebase'
 import { MOCK } from '@/lib/mockStorage'
 import { setScope } from '@/lib/scope'
 import { purgeLegacyAuthKeys } from '@/lib/legacyAuthCleanup'
+import { purgeLocalData } from '@/lib/localData'
+import { getLocalFid } from '@/lib/push/messaging'
+import { unregisterFid } from '@/services/push.service'
+import { clearHouseholdCache } from '@/services/household.service'
 import type { PersonType } from '@/types'
 
 export interface AppUser {
@@ -27,6 +31,43 @@ interface AuthContextType {
 }
 
 const ACCESS_DENIED_MESSAGE = 'Conta sem acesso. Peca para liberar sua conta.'
+
+// Ultimo grupo que entrou neste aparelho (so o id, sem dado financeiro). Quando outro grupo entra,
+// as chaves locais com dados do anterior saem antes de a tela montar (T-08-16).
+const LAST_HID_KEY = 'coinc:ultimo-hid:v1'
+// Espera maxima do cancelamento do registro de push na saida: nunca trava o logout.
+const UNREGISTER_MS = 4000
+
+function readLastHid(): string | null {
+  try {
+    return localStorage.getItem(LAST_HID_KEY)
+  } catch {
+    return null
+  }
+}
+
+function writeLastHid(hid: string): void {
+  try {
+    localStorage.setItem(LAST_HID_KEY, hid)
+  } catch {
+    // sem armazenamento: so deixa de lembrar o ultimo grupo
+  }
+}
+
+// Melhor esforco: tira o FID deste aparelho do servidor antes de sair, para ele nao ficar preso ao
+// grupo anterior (um FID ja cadastrado em outro grupo recebe 409). Nunca lanca e nunca passa do prazo.
+async function dropPushRegistration(): Promise<void> {
+  try {
+    const fid = getLocalFid()
+    if (!fid) return
+    await Promise.race([
+      unregisterFid(fid),
+      new Promise<void>((resolve) => setTimeout(resolve, UNREGISTER_MS)),
+    ])
+  } catch {
+    // sem rede ou sem servidor: o registro vence sozinho no servidor
+  }
+}
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
@@ -124,6 +165,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return
       }
 
+      // Outro grupo neste aparelho: limpa os dados locais do anterior ANTES de montar a tela.
+      const lastHid = readLastHid()
+      if (lastHid !== null && lastHid !== claims.hid) {
+        purgeLocalData()
+        clearHouseholdCache()
+      }
+      writeLastHid(claims.hid)
+
       // setScope ANTES de setUser: o AreaProvider carrega as configuracoes no efeito de user
       // e getSettings ja consulta o Firestore com o escopo do dono.
       setScope({ hid: claims.hid, person: claims.person })
@@ -152,6 +201,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const signOut = async () => {
+    // Antes de sair (o token ainda vale): cancela o push em melhor esforco e limpa os dados locais.
+    if (!MOCK) await dropPushRegistration()
+    purgeLocalData()
+    clearHouseholdCache()
     if (!MOCK) await firebaseSignOut(auth)
     setScope(null)
     setUser(null)

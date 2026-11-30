@@ -122,3 +122,61 @@ test('insights: setDoc com id com prefixo, leitura devolve o id logico e o MOCK 
 test('LimitAlert tem docId opcional', () => {
   assert.match(code('src/types/index.ts'), /export interface LimitAlert \{[^}]*docId\?: string/)
 })
+
+// ---------------------------------------------------------------- Tarefa 3: limpeza dos dados locais
+
+const LOCAL = 'src/lib/localData.ts'
+
+test('localData so remove e lista exatamente as chaves com dados', () => {
+  const src = code(LOCAL)
+  assert.ok(src.includes('removeItem'))
+  assert.ok(!src.includes('getItem') && !src.includes('setItem'), 'nunca le nem grava valores')
+  const strings = [...src.matchAll(/'([^'\n]+)'/g)].map((m) => m[1])
+  const want = [
+    'oinc:usadas:v1:',
+    'vintem:baseline:v1:',
+    'vintem:written:v1:',
+    'vintem:seen:v1:',
+    'oinc:rejeitadas:v1',
+    'coinc:push:fid',
+    'coinc:push:off',
+    'vintem:recent:v1',
+  ]
+  assert.deepEqual([...strings].sort(), [...want].sort())
+  // Preferencias do aparelho ficam.
+  for (const keep of ['coinc:tema:v1', 'coinc:onboarding:v1', 'calendarMode']) {
+    assert.ok(!src.includes(keep), `${keep} nao pode ser removida`)
+  }
+})
+
+test('as chaves do purge batem com as constantes dos modulos de origem', () => {
+  const origin = [
+    ['src/lib/oincHistory.ts', "PREFIX = 'oinc:usadas:v1:'"],
+    ['src/lib/vintemBaseline.ts', "CACHE_PREFIX = 'vintem:baseline:v1:'"],
+    ['src/services/vintemInsights.service.ts', "WRITTEN_PREFIX = 'vintem:written:v1:'"],
+    ['src/hooks/useVintemInsights.ts', "SEEN_PREFIX = 'vintem:seen:v1:'"],
+    ['src/services/oinc.service.ts', "REJECTED_KEY = 'oinc:rejeitadas:v1'"],
+    ['src/lib/push/messaging.ts', "FID_STORAGE_KEY = 'coinc:push:fid'"],
+    ['src/lib/push/messaging.ts', "OFF_STORAGE_KEY = 'coinc:push:off'"],
+    ['src/contexts/VintemContext.tsx', "RECENT_STORAGE_KEY = 'vintem:recent:v1'"],
+  ]
+  for (const [file, decl] of origin) assert.ok(read(file).includes(decl), `${file} sem ${decl}`)
+})
+
+test('AuthContext cancela o push, limpa os dados locais no logout e na troca de grupo', () => {
+  const src = code('src/contexts/AuthContext.tsx')
+  const out = src.slice(src.indexOf('const signOut = async'))
+  assert.ok(out.indexOf('dropPushRegistration()') >= 0 && out.indexOf('purgeLocalData()') >= 0)
+  assert.ok(out.indexOf('dropPushRegistration()') < out.indexOf('purgeLocalData()'), 'push antes da limpeza')
+  assert.ok(out.indexOf('purgeLocalData()') < out.indexOf('firebaseSignOut(auth)'), 'limpeza antes de sair')
+  assert.match(src, /await unregisterFid\(fid\)|unregisterFid\(fid\),/)
+  assert.match(src, /UNREGISTER_MS/)
+  const listener = src.slice(src.indexOf('onAuthStateChanged(auth'))
+  assert.match(listener, /lastHid !== claims\.hid/)
+  const purgeAt = listener.indexOf('purgeLocalData()')
+  assert.ok(purgeAt >= 0 && purgeAt < listener.indexOf('setScope({'), 'limpeza antes de setScope e setUser')
+  assert.match(src, /clearHouseholdCache\(\)/)
+  assert.match(src, /LAST_HID_KEY = 'coinc:ultimo-hid:v1'/)
+  // O marcador do ultimo grupo nao esta na lista do purge (ele precisa sobreviver ao logout).
+  assert.ok(!code(LOCAL).includes('ultimo-hid'))
+})

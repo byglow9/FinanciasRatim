@@ -56,6 +56,8 @@ const CLOSED_KEYS = [
   'coinc:push:fid',
   // Fase 7 (07-11): sinal local de avisos desativados neste aparelho.
   'coinc:push:off',
+  // Fase 8 (08-04): so o id do ultimo grupo que entrou no aparelho (src/contexts/AuthContext.tsx).
+  'coinc:ultimo-hid:v1',
 ]
 
 /** Lista os arquivos de um diretorio (recursivo) que nao sao testes, para varreduras de texto. */

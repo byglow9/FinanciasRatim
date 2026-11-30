@@ -60,10 +60,13 @@ test('servidor e nucleo compartilhado nao mencionam contas fixas', () => {
   // Unica excecao (Fase 7, D-16): a carga do resumo da IA le as contas e os pagamentos para a fala
   // conhecer o mes. Leitura apenas; a guarda abaixo garante que nunca grava nelas.
   const readOnly = 'server/src/ai/snapshot.js'
+  // Segunda excecao (Fase 8, D-10): a exclusao de conta precisa apagar as contas e os pagamentos.
+  // So apaga; a guarda propria mais abaixo garante que nunca cria nem altera nelas.
+  const deleteOnly = 'server/src/account-delete.js'
   const hits = files
     .filter((f) => /fixedExpense/i.test(code(fs.readFileSync(f, 'utf8'))))
     .map((f) => path.relative(ROOT, f))
-    .filter((f) => f !== readOnly)
+    .filter((f) => f !== readOnly && f !== deleteOnly)
   assert.deepEqual(hits, [], 'nada no servidor nem em shared/core pode tocar contas fixas (D-02)')
 })
 
@@ -72,4 +75,36 @@ test('a carga do resumo da IA so le contas fixas e pagamentos, nunca grava', () 
   assert.ok(/fixedExpense/i.test(src), 'a excecao so vale enquanto o arquivo le contas fixas')
   assert.ok(!/\)\s*\.(set|create|update|delete)\s*\(|\.add\s*\(/.test(src), 'snapshot.js nao pode gravar no Firestore')
   assert.ok(!/\bbatch\b|runTransaction|bulkWriter/i.test(src), 'snapshot.js nao pode gravar em lote')
+})
+
+test('a exclusao de conta so apaga contas fixas e pagamentos, nunca grava', () => {
+  // sem os comentarios e com as cadeias quebradas em linhas juntadas num so trecho
+  const src = code(read('server/src/account-delete.js'))
+    .replace(/\s+\/\/.*$/gm, '')
+    .replace(/\s*\n\s*\./g, '.')
+  // as colecoes so aparecem na tabela; o acesso a elas e generico (por col.name) e passa pelo resto
+  const entries = [
+    "{ name: 'fixedExpenses', scope: 'pessoa' },",
+    "{ name: 'fixedExpensePayments', scope: 'derivada', parent: 'fixedExpenses', link: 'fixedExpenseId' },",
+  ]
+  let rest = src
+  for (const entry of entries) {
+    assert.ok(rest.includes(entry), `a excecao so vale com a entrada na tabela: ${entry}`)
+    rest = rest.replace(entry, '')
+  }
+  assert.ok(!/fixedExpense/i.test(rest), 'contas fixas so podem aparecer na tabela de exclusao')
+  // toda gravacao do arquivo tem alvo fixo e conhecido; qualquer outra (inclusive generica) reprova
+  assert.ok(src.includes('const ctrlRef = (uid) => db.collection(COL.accountDeletions).doc(uid)'))
+  const allowed = [
+    /\bctrlRef\(uid\)\.(set|create)\(/g,
+    /\bdb\.collection\(COL\.(invites|settings|households)\)\.doc\([\w.]+\)\.update\(/g,
+    /\b(res|inflight)\.set\(/g,
+  ]
+  const writes = allowed.reduce((text, re) => text.replace(re, '('), src)
+  assert.ok(!/(\.|\[['"])(set|create|update|add)\b/.test(writes), 'account-delete.js so pode apagar contas fixas')
+  assert.ok(!/runTransaction|bulkWriter/i.test(src), 'sem transacao nem escrita em massa')
+  // em lote, so exclusao
+  const batchCalls = [...src.matchAll(/\bbatch\.(\w+)/g)].map((m) => m[1])
+  assert.deepEqual([...new Set(batchCalls)].sort(), ['commit', 'delete'])
+  assert.equal(src.match(/db\.batch\(\)/g).length, src.match(/const batch = db\.batch\(\)/g).length)
 })

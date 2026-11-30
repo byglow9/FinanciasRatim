@@ -37,7 +37,7 @@ Além das variáveis do Firebase, defina manualmente:
 
 - `VITE_USE_EMULATOR=true` — usa `localStorage` como mock em vez do Firebase; só vale em desenvolvimento (`npm run dev`), um build de produção ignora a variável
 
-O login é só por e-mail e senha do Firebase Auth. Não há cadastro pela interface: as contas de Ele e Ela são criadas pelo script `server/scripts/create-users.js`, que grava os claims `hid` e `person` usados pelas regras e pelo servidor.
+O login é só por e-mail e senha do Firebase Auth. Contas novas nascem só por link de convite, gerado nas Configurações do app: o dono gera o link de um grupo novo e o criador de uma conta em casal gera o link do par. O convite vale uma vez e expira em 7 dias, e não existe cadastro aberto sem convite. As contas de Ele e Ela do casal do dono foram criadas pelo script `server/scripts/create-users.js`; em qualquer caso a conta recebe os claims `hid` e `person` usados pelas regras e pelo servidor.
 
 Inicie o servidor de desenvolvimento:
 

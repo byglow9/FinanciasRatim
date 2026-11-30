@@ -23,7 +23,7 @@ This is a personal finance management app (in Portuguese) built with React 19, T
 
 ### State Management
 
-- **AuthContext**: Firebase Auth (e-mail e senha) e o unico caminho de login. O ID token traz os custom claims `hid` (id do casal) e `person` (`ele`/`ela`); conta sem claim e barrada com "Conta sem acesso". O escopo de dono (`ownerId`, `ownerScope`) vem so de `src/lib/scope.ts`. As contas sao criadas por `server/scripts/create-users.js`; nao existe cadastro pela interface.
+- **AuthContext**: Firebase Auth (e-mail e senha) e o unico caminho de login. O ID token traz os custom claims `hid` (id do casal) e `person` (`ele`/`ela`); conta sem claim e barrada com "Conta sem acesso". O escopo de dono (`ownerId`, `ownerScope`) vem so de `src/lib/scope.ts`. Contas novas nascem so por link de convite gerado no app (o dono para grupos novos; o criador de uma conta em casal para o par), de uso unico e valido por 7 dias; nao existe cadastro aberto sem convite (decisao D-01 da Fase 8, que revoga o D-04 da Fase 1). A tela publica do convite fica em `/convite`, fora do login, e o token vai so no fragmento da URL. As contas do casal do dono foram criadas por `server/scripts/create-users.js`.
 - **AreaContext**: Tracks current area selection (ele/ela/porquinho) and user settings
 
 ### Key Concepts

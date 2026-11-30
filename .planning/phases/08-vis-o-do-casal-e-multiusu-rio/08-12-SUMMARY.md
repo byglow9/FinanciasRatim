@@ -144,6 +144,12 @@ Os dois itens abaixo pedem mudanca em arquivo fora de `files_modified`; a regra 
 - Efeito: no cenario em que o par fica sem conexao, ele ainda ve o banco como configurado e pode usar as credenciais apagadas ate o servidor reiniciar. Achado por leitura do codigo, sem teste.
 - Proposta: `forget(hid)` no pool, injetado em `createAccountFeature` e chamado quando o segredo e apagado.
 
+### Resolvidos depois do plano (autorizado pelo dono)
+
+- Item 1: `b63bfaf2` aceita `account-delete.js` como segunda excecao da guarda D-02 e acrescenta a guarda de que ele so apaga contas fixas e pagamentos.
+- Item 2: `84d82e7e` cria `forget(hid)` no pool e o chama (`forgetPluggy`, agora obrigatorio) sempre que a exclusao apaga `householdSecrets`; uma leitura do segredo ja em andamento nao volta para o cache. Os testes novos falham sem a correcao.
+- Rodada depois das correcoes: `test:static` 878 passam, 0 falham, 2 pulados; `test:server` 636 passam; `test:emu` 254 passam; `lint` sem avisos. So no emulador, sem publicar.
+
 ## Riscos residuais
 
 - Um convite de par aceito nos poucos segundos em que a exclusao do ultimo membro ja roda nao e bloqueado (o aceite nao passa pela fila).
@@ -172,4 +178,4 @@ Nada foi publicado nem executado em producao. A publicacao e a conferencia com c
 
 ## Self-Check: PASSED
 
-Arquivos criados e commits 7526deb7, b99fa810, 4534b265 e fab21320 conferidos. A falha em `test:static` segue aberta (Deferred Issues 1).
+Arquivos criados e commits 7526deb7, b99fa810, 4534b265 e fab21320 conferidos. A falha em `test:static` (Deferred Issues 1) foi resolvida depois, em `b63bfaf2`.

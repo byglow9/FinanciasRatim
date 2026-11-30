@@ -297,7 +297,6 @@ None yet.
 - 01-02: .env.local ainda rastreado no git; guard de segredos bloqueou git rm --cached .env.local. Rodar manualmente.
 - G-01: window.confirm em src/components/settings/BankConnections.tsx reprova a guarda transversal da 3.1 (test:static sai 1); decisao do dono pendente
 - 06-08: nao publicar antes de npm run test:emu e test:rules; origin/main ja estava em a9897c61 (conferir Railway e a importacao do cartao sem o portao do D-13)
-- 08-12: npm run test:static falha na guarda D-02 (account-delete.js cita fixedExpense); corrigir antes de publicar (08-14)
 
 ### Roadmap Evolution
 

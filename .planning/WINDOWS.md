@@ -1,10 +1,10 @@
 ---
 schema_version: 1
-open_count: 18
+open_count: 16
 waived_count: 0
-fixed_count: 0
+fixed_count: 2
 total_count: 18
-last_updated: 2026-11-30T20:09:35.407Z
+last_updated: 2026-11-30T21:23:21.646Z
 ---
 
 # Broken Windows Ledger
@@ -29,8 +29,8 @@ last_updated: 2026-11-30T20:09:35.407Z
 | 12 | 07.1 | unrun-verify | src/contexts/VintemContext.tsx |  | 07.1-08: ritmo das falas (entrada, 1 min, 3 min, volta de 5 min) nao conferido em navegador; so testes com relogio e React falsos | open |  | 2026-11-26T19:17:45.978Z |  |
 | 13 | 07.1 | unrun-verify | src/components/settings/NotificationsCard.tsx |  | 07.1-11: alinhamento dos interruptores novos e do texto dos dias de antecedencia sem conferencia visual (claro e escuro) | open |  | 2026-11-26T19:37:49.563Z |  |
 | 14 | 08 | todo | shared/core/oincLinesPush.js |  | push-meta-004 fala do leitor no masculino (animado) em fala marcada x; decisao de reescrita e do dono | open |  | 2026-11-30T17:49:06.254Z |  |
-| 15 | 08 | unmet-truth | test/static/fixed-expense-manual.test.js |  | test:static falha: guarda D-02 nao aceita account-delete.js, que apaga contas fixas (08-12) | open |  | 2026-11-30T20:02:36.728Z |  |
-| 16 | 08 | deviation | server/src/pluggy-pool.js |  | cache do cliente Pluggy nao e invalidado quando a exclusao de conta apaga as credenciais do grupo (08-12) | open |  | 2026-11-30T20:02:36.874Z |  |
+| 15 | 08 | unmet-truth | test/static/fixed-expense-manual.test.js |  | test:static falha: guarda D-02 nao aceita account-delete.js, que apaga contas fixas (08-12) | fixed |  | 2026-11-30T20:02:36.728Z | 2026-11-30T21:23:21.497Z |
+| 16 | 08 | deviation | server/src/pluggy-pool.js |  | cache do cliente Pluggy nao e invalidado quando a exclusao de conta apaga as credenciais do grupo (08-12) | fixed |  | 2026-11-30T20:02:36.874Z | 2026-11-30T21:23:21.646Z |
 | 17 | 08 | unrun-verify | src/components/settings/DeleteAccountCard.tsx |  | 08-13: exclusao de conta sem conferencia em navegador (human-check da Task 3 fica para o 08-14) | open |  | 2026-11-30T20:09:35.260Z |  |
 | 18 | 08 | unmet-truth | src/contexts/AuthContext.tsx |  | 08-13: se a resposta 202 se perder, o app nao chama signOut e os dados locais so saem na troca de grupo (T-08-67, leitura de codigo) | open |  | 2026-11-30T20:09:35.407Z |  |
 
@@ -225,10 +225,10 @@ last_updated: 2026-11-30T20:09:35.407Z
     "file": "test/static/fixed-expense-manual.test.js",
     "line": null,
     "description": "test:static falha: guarda D-02 nao aceita account-delete.js, que apaga contas fixas (08-12)",
-    "status": "open",
+    "status": "fixed",
     "reason": "",
     "recorded_at": "2026-11-30T20:02:36.728Z",
-    "resolved_at": null,
+    "resolved_at": "2026-11-30T21:23:21.497Z",
     "milestone": null
   },
   {
@@ -238,10 +238,10 @@ last_updated: 2026-11-30T20:09:35.407Z
     "file": "server/src/pluggy-pool.js",
     "line": null,
     "description": "cache do cliente Pluggy nao e invalidado quando a exclusao de conta apaga as credenciais do grupo (08-12)",
-    "status": "open",
+    "status": "fixed",
     "reason": "",
     "recorded_at": "2026-11-30T20:02:36.874Z",
-    "resolved_at": null,
+    "resolved_at": "2026-11-30T21:23:21.646Z",
     "milestone": null
   },
   {

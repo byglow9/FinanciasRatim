@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Palette } from 'lucide-react'
 import { useArea } from '@/contexts/AreaContext'
+import { useHousehold } from '@/contexts/HouseholdContext'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -28,7 +29,12 @@ const FIELDS: { key: keyof TabNames; id: string; label: string }[] = [
  */
 export function AppearanceCard() {
   const { settings, updateTabNames, readOnly } = useArea()
+  const { isSolo } = useHousehold()
   const { show } = useToast()
+  // Modo sozinho (D-05): so o nome da pessoa e o Porquinho; a Aba 2 gravada no perfil nao e alterada.
+  const fields = isSolo
+    ? FIELDS.filter((f) => f.key !== 'area2').map((f) => (f.key === 'area1' ? { ...f, label: 'Seu nome' } : f))
+    : FIELDS
 
   const [names, setNames] = useState<TabNames>(settings.tabNames)
   // Ressincroniza quando as configurações chegam do servidor depois da montagem.
@@ -49,8 +55,9 @@ export function AppearanceCard() {
       area2: names.area2.trim(),
       piggy: names.piggy.trim(),
     }
-    if (!clean.area1 || !clean.area2 || !clean.piggy) {
-      setError('Informe um nome para cada aba.')
+    // A validacao so cobre os campos exibidos.
+    if (fields.some((f) => !clean[f.key])) {
+      setError(isSolo ? 'Informe o seu nome e o nome do Porquinho.' : 'Informe um nome para cada aba.')
       return
     }
     setError(null)
@@ -71,7 +78,7 @@ export function AppearanceCard() {
     <SettingsCard id="aparencia" icon={Palette} title="Aparência" subtitle="Tema e nomes das abas">
       <ThemeGroup />
       <h3 className="text-base font-bold">Nomes das abas</h3>
-      {FIELDS.map((field) => (
+      {fields.map((field) => (
         <div key={field.id} className="space-y-1">
           <Label htmlFor={field.id}>{field.label}</Label>
           <Input

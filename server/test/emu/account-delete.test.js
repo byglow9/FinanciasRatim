@@ -274,4 +274,119 @@ describe('exclusao de conta no emulador', () => {
       assert.deepEqual(pluggyCalls, [`${HID_A}-item-ele`])
     })
   })
+
+  describe('pessoa que sai com o par ficando', () => {
+    const herPath = (path) => {
+      const [col, id] = path.split('/')
+      return col !== 'invites' && /(-ela$|__ela(__|$))/.test(id)
+    }
+    const get = async (col, id) => admin.db.collection(col).doc(id).get()
+
+    test('Ela apaga so o que e dela; o compartilhado e o Ele ficam; depois Ele apaga tudo', async () => {
+      const a = await seedGroup(HID_A, ['ele', 'ela'])
+      await seedGroup(HID_B, ['ele', 'ela'])
+      const before = await snapshotAll()
+      const beforeA = only(before, HID_A)
+
+      const res = await call('POST', '/api/account/delete', tokenOf(a.uid('ela'), HID_A, 'ela'), { confirm: 'APAGAR' })
+      assert.equal(res.status, 202)
+      await feature.whenIdle()
+
+      const after = await snapshotAll()
+      const afterA = only(after, HID_A)
+      const expectedGone = [...beforeA.keys()].filter(herPath)
+      assert.ok(expectedGone.length >= 19, `esperava os documentos dela, achou ${expectedGone.length}`)
+      // some exatamente o que e dela
+      assert.deepEqual(
+        [...beforeA.keys()].filter((k) => !afterA.has(k)).sort(),
+        expectedGone.sort()
+      )
+      // o resto fica igual, menos os tres documentos ajustados de proposito
+      const adjusted = [`settings/${HID_A}`, `households/${HID_A}`, `invites/${HID_A}-inv-ela`]
+      for (const [k, v] of afterA) {
+        if (!adjusted.includes(k)) assert.equal(v, beforeA.get(k), `${k} nao pode mudar`)
+      }
+      // compartilhado: conjunto, Porquinho, categorias, credenciais (o Ele tem conexao)
+      for (const [col, id] of [
+        ['fixedExpenses', `${HID_A}-fx-conjunto`],
+        ['fixedExpensePayments', `${HID_A}-fxp-conjunto`],
+        ['events', `${HID_A}-ev-conjunto`],
+        ['savings', `${HID_A}-sav`],
+        ['eventCategories', `${HID_A}-evcat`],
+        ['householdSecrets', HID_A],
+        ['transactions', `${HID_A}-tx-ele`],
+        ['bankConnections', `${HID_A}-item-ele`],
+      ]) {
+        assert.equal((await get(col, id)).exists, true, `${col}/${id} deve ficar`)
+      }
+      // ajustes: personConfig.ela some, members.ela nulo, convite dela cancelado
+      const settings = (await get('settings', HID_A)).data()
+      assert.deepEqual(settings.personConfig, { ele: { a: 1 } })
+      assert.equal(settings.tabNames.area1, 'X')
+      const hh = (await get('households', HID_A)).data()
+      assert.equal(hh.members.ela, null)
+      assert.equal(hh.members.ele.uid, a.uid('ele'))
+      assert.equal((await get('invites', `${HID_A}-inv-ela`)).data().status, 'cancelado')
+      assert.equal((await get('invites', `${HID_A}-inv-ele`)).data().status, 'pendente')
+      // so o item dela na Pluggy; Auth do Ele continua e o dela sai
+      assert.deepEqual(pluggyCalls, [`${HID_A}-item-ela`])
+      assert.equal(await authGone(a.uid('ela')), true)
+      assert.equal(await authGone(a.uid('ele')), false)
+      // grupo B intacto
+      assert.deepEqual([...only(after, HID_B)], [...only(before, HID_B)])
+
+      // GET informa o cenario novo: ele agora e o ultimo
+      const info = await call('GET', '/api/account', tokenOf(a.uid('ele'), HID_A, 'ele'))
+      assert.deepEqual(info.body, { canDelete: true, scenario: 'ultimo' })
+
+      // depois o Ele apaga e vira o ultimo membro: tudo some
+      const last = await call('POST', '/api/account/delete', tokenOf(a.uid('ele'), HID_A, 'ele'), { confirm: 'APAGAR' })
+      assert.equal(last.status, 202)
+      await feature.whenIdle()
+      const end = await snapshotAll()
+      assert.equal(only(end, HID_A).size, 0)
+      assert.deepEqual([...only(end, HID_B)], [...only(before, HID_B)])
+      assert.equal(await authGone(a.uid('ele')), true)
+      assert.deepEqual(pluggyCalls, [`${HID_A}-item-ela`, `${HID_A}-item-ele`])
+    })
+
+    test('o par sem conexao: as credenciais do banco saem junto', async () => {
+      const a = await seedGroup(HID_A, ['ele', 'ela'], { withConnections: ['ela'] })
+      await seedGroup(HID_B, ['ele'])
+      const beforeB = only(await snapshotAll(), HID_B)
+      const res = await call('POST', '/api/account/delete', tokenOf(a.uid('ela'), HID_A, 'ela'), { confirm: 'APAGAR' })
+      assert.equal(res.status, 202)
+      await feature.whenIdle()
+      assert.equal((await get('householdSecrets', HID_A)).exists, false)
+      // o resto compartilhado continua
+      assert.equal((await get('savings', `${HID_A}-sav`)).exists, true)
+      assert.equal((await get('households', HID_A)).exists, true)
+      assert.equal((await get('transactions', `${HID_A}-tx-ele`)).exists, true)
+      assert.deepEqual(pluggyCalls, [`${HID_A}-item-ela`])
+      assert.deepEqual([...only(await snapshotAll(), HID_B)], [...beforeB])
+    })
+
+    test('GET /api/account: cenario por pessoa, dono e grupo sem perfil bloqueados', async () => {
+      const a = await seedGroup(HID_A, ['ele', 'ela'])
+      const solo = await seedGroup(HID_B, ['ele'])
+      const dono = await seedGroup(OWNER_HID, ['ele'])
+      assert.deepEqual((await call('GET', '/api/account', tokenOf(a.uid('ela'), HID_A, 'ela'))).body, {
+        canDelete: true,
+        scenario: 'par-continua',
+      })
+      assert.deepEqual((await call('GET', '/api/account', tokenOf(solo.uid('ele'), HID_B, 'ele'))).body, {
+        canDelete: true,
+        scenario: 'ultimo',
+      })
+      assert.deepEqual((await call('GET', '/api/account', tokenOf(dono.uid('ele'), OWNER_HID, 'ele'))).body, {
+        canDelete: false,
+        scenario: 'bloqueado',
+      })
+      assert.deepEqual((await call('GET', '/api/account', tokenOf('uid-x', 'grp_semperfil1', 'ele'))).body, {
+        canDelete: false,
+        scenario: 'bloqueado',
+      })
+      assert.equal((await call('GET', '/api/account', null)).status, 401)
+    })
+  })
 })

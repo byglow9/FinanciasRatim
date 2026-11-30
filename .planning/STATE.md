@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 8
 current_phase_name: Visão do casal e multiusuário
 status: executing
-stopped_at: Completed 08-01-PLAN.md
-last_updated: "2026-11-27T20:23:31.338Z"
+stopped_at: Completed 08-02-PLAN.md
+last_updated: "2026-11-30T17:32:00.046Z"
 last_activity: 2026-11-27
 last_activity_desc: Phase 8 execution started
-state_head: 5818e6909af9cd7c5780773ac8918c62cafc2371
+state_head: c7799d4e23ee8477d00048af0a254211710dff00
 progress:
   total_phases: 10
   completed_phases: 2
   total_plans: 179
-  completed_plans: 165
+  completed_plans: 166
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-11-17)
 ## Current Position
 
 Phase: 8 (Visão do casal e multiusuário) — EXECUTING
-Plan: 2 of 14
+Plan: 3 of 14
 Status: Ready to execute
 Last activity: 2026-11-27 — Phase 8 execution started
 Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .planning/phases/07.1-falas-do-oinc-com-qualidade/.continue-here.md
@@ -166,6 +166,7 @@ Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .pl
 | Phase 07.1 P11 | 5 min | 2 tasks | 11 files |
 | Phase 07.1 P12 | 8 min | 2 tasks | 11 files |
 | Phase 08 P01 | 25 min | 3 tasks | 7 files |
+| Phase 08 P02 | retomada | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -271,6 +272,7 @@ Recent decisions affecting current work:
 - [Phase 07.1]: 07.1-11: dica do espontaneo ja fala em algumas por dia; nao publicar o site antes do 07.1-12, e o servidor vai antes do site
 - [Phase 07.1]: avisos aleatorios: um por faixa; compra de ontem sem loja nem categoria nao e narrada; suave e direto nao carregam os dados do mes
 - [Phase 08]: 08-01: categoria com limite de um so soma so quem tem limite; o outro aparece no detalhe como sem limite — pergunta aberta 1 da pesquisa, resolvida pelo dono
+- [Phase 8]: 08-02: grupo com household nunca le settings/main; casal legado le o main so quando o dono bate
 
 ### Pending Todos
 
@@ -304,8 +306,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-27T20:23:31.177Z
-Stopped at: Completed 08-01-PLAN.md
+Last session: 2026-11-30T17:31:59.869Z
+Stopped at: Completed 08-02-PLAN.md
 Resume file: None
 
 ## Pendências humanas abertas (24/11/2026)

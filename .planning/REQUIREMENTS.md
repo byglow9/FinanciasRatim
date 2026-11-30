@@ -116,7 +116,7 @@ Requisitos do escopo atual. Cada um mapeia para uma fase do roadmap.
 
 ### Multiusuário (MULTI)
 
-- [ ] **MULTI-01**: Uma segunda pessoa (o amigo) usa o Coinc com os próprios dados, separados, entrando por convite (sem migração do projeto antigo, decisão de 2026-11-27)
+- [x] **MULTI-01**: Uma segunda pessoa (o amigo) usa o Coinc com os próprios dados, separados, entrando por convite (sem migração do projeto antigo, decisão de 2026-11-27)
 - [ ] **MULTI-02**: O dono cria as contas por convite, e o servidor sincroniza e recebe webhooks por dono
 - **MULTI-03**: ~~migração repetível do amigo~~ — removido do escopo (2026-11-27)
 
@@ -228,7 +228,7 @@ Preenchida na criação do roadmap.
 | IA-05 | Phase 7 | Pending |
 | CASAL-01 | Phase 8 | Pending |
 | CASAL-02 | Phase 8 | Pending |
-| MULTI-01 | Phase 8 | Pending |
+| MULTI-01 | Phase 8 | Complete |
 | MULTI-02 | Phase 8 | Pending |
 | MULTI-03 | - | Removido |
 

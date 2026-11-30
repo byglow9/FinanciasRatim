@@ -78,6 +78,13 @@ async function post(path, body, token) {
   return { status: res.status, body: await res.json().catch(() => null), headers: res.headers }
 }
 
+async function http(method, path, token) {
+  const headers = {}
+  if (token) headers.authorization = `Bearer ${token}`
+  const res = await fetch(base + path, { method, headers })
+  return { status: res.status, body: await res.json().catch(() => null) }
+}
+
 async function login(email, password) {
   const app = initializeApp({ apiKey: 'fake-key', projectId: PROJECT_ID }, `inv-${++seq}`)
   const auth = getAuth(app)
@@ -208,5 +215,222 @@ describe('convites (emulador)', () => {
     })
     assert.equal(bad.status, 400)
     assert.deepEqual(await bad.json(), { error: 'Dados invalidos' })
+  })
+
+  test('dois aceites simultaneos do mesmo link criam uma conta so', async () => {
+    const invite = await createGroupInvite()
+    const [a, b] = await Promise.all([
+      post('/public/invite/accept', { token: invite.token, ...PROFILE, email: 'a@exemplo.com' }),
+      post('/public/invite/accept', { token: invite.token, ...PROFILE, email: 'b@exemplo.com' }),
+    ])
+    const statuses = [a.status, b.status].sort()
+    assert.deepEqual(statuses, [201, 404])
+    const users = await admin.auth.listUsers(1000)
+    assert.equal(users.users.length, 1)
+    assert.equal((await admin.db.collection('households').get()).size, 1)
+  })
+
+  test('expirado, cancelado, usado, desligado e inexistente voltam com a mesma resposta', async () => {
+    const expired = await createGroupInvite()
+    const canceled = await createGroupInvite()
+    const used = await createGroupInvite()
+    const disabledInvite = await createGroupInvite()
+    assert.equal((await post('/public/invite/accept', { token: used.token, ...PROFILE })).status, 201)
+    assert.equal((await http('DELETE', `/api/invites/${canceled.id}`, 'tok-dono')).status, 200)
+
+    const bodies = []
+    const check = async (token, status = 404) => {
+      const peek = await post('/public/invite/peek', { token })
+      const acc = await post('/public/invite/accept', { token, ...PROFILE, email: 'x@exemplo.com' })
+      assert.equal(peek.status, status)
+      assert.equal(acc.status, status)
+      bodies.push(JSON.stringify([peek.body, acc.body]))
+    }
+    await check(canceled.token)
+    await check(used.token)
+    await check('A'.repeat(43)) // inexistente
+    await check('curto') // formato invalido
+    // Desligado: o servico desligado responde igual.
+    const off = await startServer(buildService({ INVITES_ENABLED: 'false' }))
+    try {
+      const res = await fetch(off.base + '/public/invite/accept', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: disabledInvite.token, ...PROFILE, email: 'y@exemplo.com' }),
+      })
+      assert.equal(res.status, 404)
+      assert.deepEqual(await res.json(), { error: 'Convite invalido' })
+      const peek = await fetch(off.base + '/public/invite/peek', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: disabledInvite.token }),
+      })
+      assert.equal(peek.status, 404)
+    } finally {
+      off.srv.close()
+    }
+    // Expirado: 7 dias depois.
+    clock = T0.getTime() + 7 * DAY + 1
+    await check(expired.token)
+    assert.equal(new Set(bodies).size, 1)
+    assert.equal(bodies[0], JSON.stringify([{ error: 'Convite invalido' }, { error: 'Convite invalido' }]))
+    assert.equal((await admin.auth.listUsers(1000)).users.length, 1)
+  })
+
+  test('peek so devolve o tipo quando o convite esta pendente e valido', async () => {
+    const invite = await createGroupInvite()
+    const ok = await post('/public/invite/peek', { token: invite.token })
+    assert.equal(ok.status, 200)
+    assert.deepEqual(ok.body, { ok: true, kind: 'grupo' })
+    clock = T0.getTime() + 7 * DAY - 1
+    assert.equal((await post('/public/invite/peek', { token: invite.token })).status, 200)
+    clock = T0.getTime() + 7 * DAY
+    assert.equal((await post('/public/invite/peek', { token: invite.token })).status, 404)
+  })
+
+  test('lista sem token, cancelamento por outro grupo nao age e cancelar e idempotente', async () => {
+    const a = await createGroupInvite()
+    const b = await createGroupInvite()
+    const listed = await http('GET', '/api/invites', 'tok-dono')
+    assert.equal(listed.status, 200)
+    assert.equal(listed.body.enabled, true)
+    assert.equal(listed.body.canInviteGroup, true)
+    assert.deepEqual(listed.body.invites.map((i) => i.id).sort(), [a.id, b.id].sort())
+    assert.ok(!JSON.stringify(listed.body).includes(a.token))
+    assert.ok(listed.body.invites.every((i) => !('token' in i)))
+
+    // Outro grupo nao cancela nem enxerga.
+    const other = await http('DELETE', `/api/invites/${a.id}`, 'tok-outro')
+    assert.equal(other.status, 404)
+    assert.equal((await admin.db.collection('invites').doc(a.id).get()).data().status, 'pendente')
+    assert.deepEqual((await http('GET', '/api/invites', 'tok-outro')).body.invites, [])
+
+    assert.equal((await http('DELETE', `/api/invites/${a.id}`, 'tok-dono')).status, 200)
+    assert.equal((await http('DELETE', `/api/invites/${a.id}`, 'tok-dono')).status, 200)
+    assert.equal((await admin.db.collection('invites').doc(a.id).get()).data().status, 'cancelado')
+    assert.equal((await http('DELETE', '/api/invites/nao-e-hash', 'tok-dono')).status, 404)
+    const after = await http('GET', '/api/invites', 'tok-dono')
+    assert.deepEqual(after.body.invites.map((i) => i.id), [b.id])
+
+    // Expirado some da lista.
+    clock = T0.getTime() + 8 * DAY
+    assert.deepEqual((await http('GET', '/api/invites', 'tok-dono')).body.invites, [])
+  })
+
+  test('retomada: falha parcial deixa consumindo e a repeticao depois de 2 minutos conclui com o mesmo uid', async () => {
+    let failOnce = true
+    const flaky = {
+      getUser: (uid) => admin.auth.getUser(uid),
+      createUser: (props) => admin.auth.createUser(props),
+      setCustomUserClaims: async (uid, claims) => {
+        if (failOnce) {
+          failOnce = false
+          const err = new Error('detalhe interno do SDK com amigo@exemplo.com')
+          err.code = 'auth/internal-error'
+          throw err
+        }
+        return admin.auth.setCustomUserClaims(uid, claims)
+      },
+    }
+    const svc = createInviteService({
+      db: admin.db,
+      auth: flaky,
+      now,
+      env: { OWNER_HID, INVITES_ENABLED: 'true', MAX_HOUSEHOLDS: '4' },
+    })
+    const started = await startServer(svc)
+    const prev = base
+    base = started.base
+    try {
+      const invite = await createGroupInvite()
+      const first = await post('/public/invite/accept', { token: invite.token, ...PROFILE })
+      assert.equal(first.status, 500)
+      assert.deepEqual(first.body, { error: 'Erro interno' })
+      const stored = (await admin.db.collection('invites').doc(invite.id).get()).data()
+      assert.equal(stored.status, 'consumindo')
+      assert.match(stored.hid, /^grp_/)
+
+      // Dentro de 2 minutos o convite ainda esta reservado.
+      clock += 60_000
+      assert.equal((await post('/public/invite/accept', { token: invite.token, ...PROFILE })).status, 404)
+
+      // Depois de 2 minutos retoma; a senha da conta ja criada nao muda.
+      clock += 2 * 60_000
+      const second = await post('/public/invite/accept', {
+        token: invite.token,
+        ...PROFILE,
+        senha: 'outra-senha-xyz',
+      })
+      assert.equal(second.status, 201)
+      const claims = (await login(PROFILE.email, PROFILE.senha)).claims
+      assert.equal(claims.user_id, 'inv_' + invite.id.slice(0, 28))
+      assert.equal(claims.hid, stored.hid)
+      await assert.rejects(login(PROFILE.email, 'outra-senha-xyz'))
+      assert.equal((await admin.auth.listUsers(1000)).users.length, 1)
+      assert.equal((await admin.db.collection('households').doc(stored.hid).get()).exists, true)
+      assert.equal((await admin.db.collection('invites').doc(invite.id).get()).data().status, 'usado')
+    } finally {
+      base = prev
+      started.srv.close()
+    }
+  })
+
+  test('e-mail ja cadastrado devolve o convite a pendente e permite tentar de novo', async () => {
+    await admin.auth.createUser({ uid: 'existente', email: 'amigo@exemplo.com', password: 'qualquer-senha-1' })
+    const invite = await createGroupInvite()
+    const res = await post('/public/invite/accept', { token: invite.token, ...PROFILE })
+    assert.equal(res.status, 409)
+    assert.deepEqual(res.body, { error: 'E-mail ja cadastrado' })
+    assert.equal((await admin.db.collection('invites').doc(invite.id).get()).data().status, 'pendente')
+    assert.equal((await admin.db.collection('households').get()).size, 0)
+
+    const ok = await post('/public/invite/accept', { token: invite.token, ...PROFILE, email: 'novo@exemplo.com' })
+    assert.equal(ok.status, 201)
+    // A conta que ja existia nao mudou.
+    assert.equal((await admin.auth.getUser('existente')).customClaims, undefined)
+  })
+
+  test('teto de grupos: o grupo do dono conta como um, ao criar e ao aceitar', async () => {
+    const hhDoc = (id) => admin.db.collection('households').doc(id).set({ ownerId: id, mode: 'sozinho' })
+    // MAX 3: com 1 grupo extra (total 2) ainda cria.
+    service = buildService({ MAX_HOUSEHOLDS: '3' })
+    server.close()
+    const started = await startServer(service)
+    server = started.srv
+    base = started.base
+    await hhDoc('grp_existente_1')
+    const invite = await createGroupInvite()
+    assert.equal((await http('GET', '/api/invites', 'tok-dono')).body.canInviteGroup, true)
+
+    // Um segundo grupo extra fecha o teto (dono + 2 = 3).
+    await hhDoc('grp_existente_2')
+    const full = await post('/api/invites', { kind: 'grupo' }, 'tok-dono')
+    assert.equal(full.status, 409)
+    assert.equal((await http('GET', '/api/invites', 'tok-dono')).body.canInviteGroup, false)
+
+    // O aceite tambem recusa e o convite continua pendente.
+    const acc = await post('/public/invite/accept', { token: invite.token, ...PROFILE })
+    assert.equal(acc.status, 409)
+    assert.equal((await admin.db.collection('invites').doc(invite.id).get()).data().status, 'pendente')
+    assert.equal((await admin.auth.listUsers(1000)).users.length, 0)
+  })
+
+  test('convites desligados: criar da 503 e a listagem diz que esta desligado', async () => {
+    const off = await startServer(buildService({ INVITES_ENABLED: undefined }))
+    try {
+      const headers = { authorization: 'Bearer tok-dono', 'content-type': 'application/json' }
+      const created = await fetch(off.base + '/api/invites', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ kind: 'grupo' }),
+      })
+      assert.equal(created.status, 503)
+      assert.deepEqual(await created.json(), { error: 'Convites desligados' })
+      const listed = await fetch(off.base + '/api/invites', { headers })
+      assert.deepEqual(await listed.json(), { enabled: false })
+      assert.equal((await admin.db.collection('invites').get()).size, 0)
+    } finally {
+      off.srv.close()
+    }
   })
 })

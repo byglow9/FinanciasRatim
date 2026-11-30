@@ -84,6 +84,41 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
     return { id, kind, token, expiresAt: expiresAt.toISOString() }
   }
 
+  // Convites pendentes e validos do grupo do dono, sem token. Consulta de igualdade em createdByHid;
+  // status e validade filtrados em memoria (sem indice composto).
+  async function list(owner) {
+    if (!enabled()) return { enabled: false }
+    const snap = await invites.where('createdByHid', '==', owner.hid).get()
+    const t = now().getTime()
+    const open = snap.docs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((d) => d.status === 'pendente' && ms(d.expiresAt) > t)
+      .map((d) => ({
+        id: d.id,
+        kind: d.kind,
+        createdAt: new Date(ms(d.createdAt)).toISOString(),
+        expiresAt: new Date(ms(d.expiresAt)).toISOString(),
+      }))
+      .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+    const canInviteGroup = owner.hid === env.OWNER_HID && !(await groupsFull())
+    return { enabled: true, canInviteGroup, canInvitePartner: false, invites: open }
+  }
+
+  // Cancela um convite criado pelo mesmo grupo. Idempotente; convite de outro grupo nao existe para quem pede.
+  async function cancel(owner, id) {
+    if (typeof id !== 'string' || !HASH_RE.test(id)) throw new InviteError('not_found', 404, 'Convite nao encontrado')
+    const ref = invites.doc(id)
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref)
+      if (!snap.exists || snap.data().createdByHid !== owner.hid) {
+        throw new InviteError('not_found', 404, 'Convite nao encontrado')
+      }
+      // So um convite pendente vira cancelado; usado, consumindo e cancelado ficam como estao.
+      if (snap.data().status === 'pendente') tx.update(ref, { status: 'cancelado', canceledAt: now() })
+    })
+    return { ok: true }
+  }
+
   // Reserva o convite em transacao: pendente -> consumindo (ou retoma um consumindo abandonado).
   // Devolve os dados do convite ja com o hid do grupo definido.
   async function claim(hash) {
@@ -197,7 +232,7 @@ export function createInviteService({ db, auth, now = () => new Date(), env = pr
     await batch.commit()
   }
 
-  return { enabled, create, peek, accept, hashToken, groupsFull }
+  return { enabled, create, list, cancel, peek, accept, hashToken, groupsFull }
 }
 
 // Router autenticado montado em /api/invites. Dono e grupo so de req.owner.
@@ -211,6 +246,14 @@ export function createInvitesRouter({ service }) {
       res.status(500).json({ error: 'Erro interno' })
     })
 
+  router.get(
+    '/',
+    handle(async (req, res) => {
+      res.set('Cache-Control', 'no-store')
+      res.json(await service.list(req.owner))
+    })
+  )
+
   router.post(
     '/',
     handle(async (req, res) => {
@@ -218,6 +261,14 @@ export function createInvitesRouter({ service }) {
       const kind = req.body?.kind
       if (typeof kind !== 'string') return res.status(400).json({ error: 'Dados invalidos' })
       res.status(201).json(await service.create({ owner: req.owner, kind }))
+    })
+  )
+
+  router.delete(
+    '/:id',
+    handle(async (req, res) => {
+      res.set('Cache-Control', 'no-store')
+      res.json(await service.cancel(req.owner, req.params.id))
     })
   )
 

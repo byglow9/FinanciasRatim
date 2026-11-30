@@ -547,3 +547,68 @@ describe('snapshot: o que esta para vencer (loadDue)', () => {
     assert.deepEqual(mapTransaction('x', { date: ts('2026-11-16T15:00:00Z'), installment }).installment, installment)
   })
 })
+
+describe('snapshot: grupos separados (fase 8)', () => {
+  const HID_B = 'casalB'
+  const profile = (hid, ele, ela) => ({
+    id: hid,
+    data: { ownerId: hid, mode: 'casal', members: { ele: { name: ele, gender: 'm' }, ela: { name: ela, gender: 'f' } }, createdByUid: 'u' },
+  })
+
+  test('grupo com perfil usa tom neutro e nomes do perfil, sem o tom nem os nomes do casal antigo', async () => {
+    const { loader, db } = setup({
+      settings: [{ id: 'main', data: { ownerId: HID_B, vintemTone: 'sem-filtro', tabNames: { area1: 'Nirigue', area2: 'Nirigua' } } }],
+      households: [profile(HID_B, 'Rafa', 'Bia')],
+      transactions: [],
+    })
+    const r = await loader.load({ hid: HID_B, person: 'ele' })
+    assert.equal(r.tone, 'suave')
+    assert.deepEqual(r.tabNames, { area1: 'Rafa', area2: 'Bia' })
+    assert.equal(r.household.members.ele.name, 'Rafa')
+    assert.equal(db.gets.some((g) => g.collection === 'settings' && g.id === 'main'), false)
+  })
+
+  test('casal legado segue com sem-filtro e os nomes de hoje, e o retorno traz household nulo', async () => {
+    const { loader } = setup()
+    const r = await loader.load({ hid: HID, person: 'ele' })
+    assert.equal(r.tone, 'sem-filtro')
+    assert.deepEqual(r.tabNames, { area1: 'Nirigue', area2: 'Nirigua' })
+    assert.equal(r.household, null)
+  })
+
+  test('insight com prefixo do grupo volta como id logico e o antigo continua igual', async () => {
+    const seed = fullSeed()
+    seed.vintemInsights.push({
+      id: `${HID}__novo`,
+      data: { ownerId: HID, person: 'ele', cycleKey: '2026-11', type: 'spend-spike', severity: 2, subjectKind: 'category', subjectKey: 'x', metrics: {} },
+    })
+    const { loader } = setup(seed)
+    const r = await loader.load({ hid: HID, person: 'ele' })
+    assert.deepEqual(r.input.insights.map((i) => i.id).sort(), ['i1', 'novo'])
+  })
+
+  test('dois grupos com a mesma categoria e o mesmo ciclo nao se misturam, nem pelo cache', async () => {
+    const mk = (hid, id, amount) => tx(id, 'ele', { ownerId: hid, amount })
+    const seed = {
+      settings: [
+        { id: HID, data: { ...SETTINGS.data, tabNames: undefined, vintemTone: undefined, ownerId: HID } },
+        { id: HID_B, data: { ...SETTINGS.data, tabNames: undefined, vintemTone: undefined, ownerId: HID_B } },
+      ],
+      households: [profile(HID, 'Ana', 'Caio'), profile(HID_B, 'Rafa', 'Bia')],
+      transactions: [mk(HID, 'a1', 10), mk(HID_B, 'b1', 20)],
+      vintemInsights: [
+        { id: `${HID}__i`, data: { ownerId: HID, person: 'ele', cycleKey: '2026-11', type: 't', severity: 3, subjectKind: 'category', subjectKey: 'a', metrics: {} } },
+        { id: `${HID_B}__i`, data: { ownerId: HID_B, person: 'ele', cycleKey: '2026-11', type: 't', severity: 3, subjectKind: 'category', subjectKey: 'b', metrics: {} } },
+      ],
+    }
+    const { loader } = setup(seed)
+    const a = await loader.load({ hid: HID, person: 'ele' })
+    const b = await loader.load({ hid: HID_B, person: 'ele' })
+    assert.deepEqual(a.input.transactions.map((t) => t.id), ['a1'])
+    assert.deepEqual(b.input.transactions.map((t) => t.id), ['b1'])
+    assert.deepEqual(a.input.insights.map((i) => [i.id, i.subjectKey]), [['i', 'a']])
+    assert.deepEqual(b.input.insights.map((i) => [i.id, i.subjectKey]), [['i', 'b']])
+    assert.deepEqual(a.tabNames, { area1: 'Ana', area2: 'Caio' })
+    assert.deepEqual(b.tabNames, { area1: 'Rafa', area2: 'Bia' })
+  })
+})

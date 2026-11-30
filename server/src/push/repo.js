@@ -1,6 +1,7 @@
 import { Timestamp } from 'firebase-admin/firestore'
 import { DEFAULT_CATEGORY_DEFS, buildCategoryDefs } from '../../../shared/core/categories.js'
 import { normalizePersonConfig } from '../../../shared/core/limits.js'
+import { unscopedId } from '../../../shared/core/household.js'
 import { settingsFor, toneOf } from '../household.js'
 import { createPrefsStore } from './prefs.js'
 
@@ -149,7 +150,7 @@ export function createRepo({ db, prefsStore = createPrefsStore(db) }) {
         .where('cycleKey', '==', cycleKey)
         .where('silent', '==', true)
         .get()
-      return snap.docs.map((d) => d.id)
+      return snap.docs.map((d) => unscopedId(hid, d.id))
     },
 
     /**

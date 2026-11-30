@@ -177,3 +177,28 @@ describe('readSettings pelo helper', () => {
     assert.equal(out.faturaEnabled, true)
   })
 })
+
+describe('alertas silenciosos e categorias do sync por grupo', () => {
+  test('readSilentAlertIds devolve o id logico, com ou sem prefixo do grupo', async () => {
+    const db = createFakeFirestore()
+    const base = { ownerId: HID, person: 'ele', cycleKey: '2026-11', silent: true }
+    await db.collection('limitAlerts').doc(`${HID}__alim__80`).set(base)
+    await db.collection('limitAlerts').doc('antigo__80').set(base)
+    await db.collection('limitAlerts').doc(`${OTHER}__alim__80`).set({ ...base, ownerId: OTHER })
+    const ids = await createRepo({ db }).readSilentAlertIds(HID, 'ele', '2026-11')
+    assert.deepEqual(ids.sort(), ['alim__80', 'antigo__80'])
+  })
+
+  test('grupo novo sem categorias salvas cai nas categorias padrao via settingsFor', async () => {
+    const raw = createFakeFirestore()
+    await raw.collection('households').doc(HID).set(profile(HID))
+    await raw.collection('settings').doc(HID).set({ ownerId: HID, vintemTone: 'direto' })
+    const db = watched(raw, { forbidMain: true })
+    const { data } = await settingsFor(db, HID)
+    assert.equal(Array.isArray(data.categoryDefs) && data.categoryDefs.length > 0, false)
+    assert.equal(Array.isArray(data.categories) && data.categories.length > 0, false)
+    // O sync cai em DEFAULT_CATEGORY_DEFS nesse caso (mesma regra do readSettings).
+    const out = await createRepo({ db }).readSettings(HID, 'ele')
+    assert.deepEqual(out.categoryDefs, DEFAULT_CATEGORY_DEFS)
+  })
+})

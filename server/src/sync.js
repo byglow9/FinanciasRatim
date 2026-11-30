@@ -7,6 +7,7 @@ import {
   normalize,
   DUPLICATE_WINDOW_DAYS,
 } from '../../shared/core/classify.js'
+import { settingsFor } from './household.js'
 import { ownerHasCard, reconcileCardPayments } from './card-payments.js'
 import { refreshCardAggregates, syncCardSnapshot, syncCardTransactions } from './card-sync.js'
 import {
@@ -45,12 +46,11 @@ async function getCategoryChains(pluggy) {
   return chains
 }
 
-// Definições de categoria do dono. settings/main só vale se não tiver dono ou se o dono for o mesmo
-// (Admin SDK ignora regras; nunca usar categorias de outro casal).
+// Definicoes de categoria do grupo, lidas por settingsFor (settings/{hid}; o casal legado volta ao
+// settings/main com o dono conferido; Admin SDK ignora regras, nunca usar categorias de outro grupo).
 async function getAppCategories(db, ownerId) {
-  const snap = await db.collection('settings').doc('main').get()
-  const data = snap.exists ? snap.data() : null
-  if (!data || (data.ownerId != null && data.ownerId !== ownerId)) return DEFAULT_CATEGORY_DEFS
+  const { data } = await settingsFor(db, ownerId)
+  if (!data) return DEFAULT_CATEGORY_DEFS
   if (Array.isArray(data.categoryDefs) && data.categoryDefs.length) return data.categoryDefs
   // Definições com id estável; sem categorias salvas, usa as padrão.
   return Array.isArray(data.categories) && data.categories.length

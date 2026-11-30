@@ -5,9 +5,9 @@ import { normalizePersonConfig } from '../../../shared/core/limits.js'
 import { openBillMonth } from '../../../shared/core/cardBills.js'
 import { toCents } from '../../../shared/core/ledger.js'
 import { zonedParts, zonedTimeToInstant } from '../../../shared/core/time.js'
-import { TONES } from '../../../shared/core/aiPrompt.js'
+import { unscopedId } from '../../../shared/core/household.js'
+import { settingsFor, tabNamesOf, toneOf } from '../household.js'
 
-const SETTINGS = 'settings'
 const TRANSACTIONS = 'transactions'
 const FIXED_EXPENSES = 'fixedExpenses'
 const FIXED_PAYMENTS = 'fixedExpensePayments'
@@ -24,10 +24,6 @@ const NOTES_MAX = 20
 /** Dias a frente, alem de hoje, lidos para o aviso de compromisso. */
 const DUE_AHEAD_DAYS = 3
 
-/** Tom padrao e nomes padrao das abas (o mesmo do app) quando o documento falta ou e de outro casal. */
-export const DEFAULT_TONE = 'sem-filtro'
-const DEFAULT_TAB_NAMES = Object.freeze({ area1: 'Nirigue', area2: 'Nirigua' })
-
 /** Ciclo atual fica em memoria por 10 minutos; o anterior por 12 horas (cota de leitura, T-07-53). */
 export const CURRENT_TTL_MS = 10 * 60 * 1000
 export const PREVIOUS_TTL_MS = 12 * 60 * 60 * 1000
@@ -39,16 +35,6 @@ export const BIG_SNAPSHOT_READS = 800
 const INSIGHTS_MAX = 8
 /** Uma fonte que falhou e relida logo, em vez de ficar vazia pelo TTL inteiro. */
 const RETRY_AFTER_FAILURE_MS = FRESH_MIN_MS
-
-/**
- * Nome de aba valido: texto curto nao vazio.
- * @param {unknown} v
- * @param {string} fallback
- * @returns {string}
- */
-function tabName(v, fallback) {
-  return typeof v === 'string' && v.trim() !== '' && v.length <= 40 ? v.trim() : fallback
-}
 
 /**
  * Data do documento (Timestamp, Date ou ausente) como Date valida, ou null.
@@ -125,7 +111,7 @@ function transactionsQuery(db, hid, person, cycle) {
 
 /**
  * Leitor do que a IA pode enxergar, sempre escopado pelo casal (hid) e pela pessoa do token.
- * `load` devolve { input, reads, tone, tabNames }: `input` e a entrada de buildAiSummary; `reads`
+ * `load` devolve { input, reads, tone, tabNames, household }: `input` e a entrada de buildAiSummary; `reads`
  * conta os documentos lidos NESTA carga (cache = 0); `tone` e `tabNames` sao para a fala e nunca
  * entram no resumo. `loadDue` e a leitura dos avisos fixos (contas, pagamentos e compromissos).
  *
@@ -208,14 +194,12 @@ export function createSnapshotLoader({ db, now = () => new Date(), log = console
 
   /**
    * @param {string} hid
-   * @returns {Promise<{ value: Record<string, any> | null, reads: number }>}
+   * @returns {Promise<{ value: { data: Record<string, any> | null, household: any }, reads: number }>}
    */
   async function fetchSettings(hid) {
-    // settings/main so vale sem dono ou com o dono igual ao casal (Admin SDK ignora as regras).
-    const snap = await db.collection(SETTINGS).doc('main').get()
-    const raw = snap.exists ? snap.data() : null
-    const value = raw && (raw.ownerId == null || raw.ownerId === hid) ? raw : null
-    return { value, reads: 1 }
+    // Configuracoes do grupo (settings/{hid}; o casal legado volta ao main com o dono conferido).
+    const { data, household, reads } = await settingsFor(db, hid)
+    return { value: { data, household }, reads }
   }
 
   /**
@@ -365,7 +349,8 @@ export function createSnapshotLoader({ db, now = () => new Date(), log = console
       const d = doc.data() ?? {}
       if (d.severity !== 2 && d.severity !== 3) continue
       out.push({
-        id: doc.id,
+        // Id logico: documentos novos levam o prefixo do grupo, os antigos nao.
+        id: unscopedId(hid, doc.id),
         type: d.type,
         severity: d.severity,
         subjectKind: d.subjectKind,
@@ -595,7 +580,8 @@ export function createSnapshotLoader({ db, now = () => new Date(), log = console
     const force = fresh === true
 
     const settingsRes = await cached(settingsCache, hid, { ttl: CURRENT_TTL_MS, force }, () => fetchSettings(hid))
-    const settings = settingsRes.value
+    const settings = settingsRes.value.data
+    const household = settingsRes.value.household
     let reads = settingsRes.reads
 
     /** @type {import('../../../shared/core/categories.js').CategoryDef[]} */
@@ -607,11 +593,8 @@ export function createSnapshotLoader({ db, now = () => new Date(), log = console
       }
     }
     const config = normalizePersonConfig(settings?.personConfig?.[person])
-    const tone = TONES.includes(settings?.vintemTone) ? settings.vintemTone : DEFAULT_TONE
-    const tabNames = {
-      area1: tabName(settings?.tabNames?.area1, DEFAULT_TAB_NAMES.area1),
-      area2: tabName(settings?.tabNames?.area2, DEFAULT_TAB_NAMES.area2),
-    }
+    const tone = toneOf(settings, household)
+    const tabNames = tabNamesOf(settings, household)
 
     const cycle = cycleOf(nowDate, config.salaryDay)
     const prevCycle = shiftCycle(cycle, -1)
@@ -651,6 +634,7 @@ export function createSnapshotLoader({ db, now = () => new Date(), log = console
       reads,
       tone,
       tabNames,
+      household,
     }
   }
 

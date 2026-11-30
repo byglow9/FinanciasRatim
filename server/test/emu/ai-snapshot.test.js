@@ -235,11 +235,12 @@ describe('carga completa do resumo no emulador', () => {
 
   test('a contagem de leituras bate com o numero de documentos lidos', async () => {
     const r = await loader().load({ hid: 'casalA', person: 'ele' })
-    // settings (1) + lancamentos de Ele nos dois ciclos (3) + contas de Ele (1) + pagamentos do mes
+    // settings (3: perfil do grupo, settings/{hid} e o main do casal legado; documento ausente tambem
+    // conta uma leitura) + lancamentos de Ele nos dois ciclos (3) + contas de Ele (1) + pagamentos do mes
     // do casal (2) + metas de Ele (1) + Porquinho do casal (3) + cartoes de Ele (1) + a configuracao
     // de cada cartao (1) + insights de Ele no ciclo (2).
-    assert.equal(r.reads, 1 + 3 + 1 + 2 + 1 + 3 + 1 + 1 + 2)
-    assert.equal((await loader().load({ hid: 'casalB', person: 'ele' })).reads, 1 + 1 + 0 + 0 + 1 + 1 + 1 + 1 + 1)
+    assert.equal(r.reads, 3 + 3 + 1 + 2 + 1 + 3 + 1 + 1 + 2)
+    assert.equal((await loader().load({ hid: 'casalB', person: 'ele' })).reads, 3 + 1 + 0 + 0 + 1 + 1 + 1 + 1 + 1)
     // Cache: a segunda carga do mesmo leitor nao le nada.
     const snap = loader()
     await snap.load({ hid: 'casalA', person: 'ele' })

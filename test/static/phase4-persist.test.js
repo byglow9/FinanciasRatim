@@ -43,7 +43,7 @@ test('o servico so consulta por igualdade, sem orderBy, limit nem updateDoc, e e
   assert.ok(wheres.length >= 2, 'a consulta deve filtrar por pessoa e ciclo')
   for (const args of wheres) assert.match(args, /'=='/, `where( sem igualdade: ${args}`)
   assert.match(src, /query\(\s*collection\(db, COL\),\s*\.\.\.ownerScope\(\)/, 'query( sem ...ownerScope() como primeiro filtro')
-  assert.match(src, /setDoc\(doc\(db, COL, s\.id\),[^)]*ownerId: ownerId\(\)/, 'setDoc sem ownerId: ownerId()')
+  assert.match(src, /setDoc\(doc\(db, COL, scopedId\(hid, s\.id\)\),[^)]*ownerId: ownerId\(\)/, 'setDoc sem ownerId: ownerId()')
 })
 
 test('o documento so e montado a partir de toStoredInsight( e a gravacao e melhor esforco', () => {
@@ -51,7 +51,7 @@ test('o documento so e montado a partir de toStoredInsight( e a gravacao e melho
   assert.match(src, /toStoredInsight\(/, 'o servico nao usa toStoredInsight')
   assert.match(src, /from '@shared\/core\/insights\.js'/)
   // Nada de campo montado a mao com texto livre: o setDoc espalha so o objeto projetado.
-  const call = src.match(/setDoc\(doc\(db, COL, s\.id\),\s*\{([^}]*)\}/)
+  const call = src.match(/setDoc\(doc\(db, COL, scopedId\(hid, s\.id\)\),\s*\{([^}]*)\}/)
   assert.ok(call, 'setDoc do servico nao encontrado')
   assert.match(call[1], /^\s*\.\.\.s,\s*ownerId: ownerId\(\),\s*updatedAt: Timestamp\.now\(\)\s*$/, 'o documento deve ser so a projecao, o dono e a hora')
   // No maximo 8 gravacoes por chamada e cada id uma vez por aparelho e ciclo.

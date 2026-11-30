@@ -3,6 +3,7 @@ import { db } from '@/lib/firebase'
 import type { PersonType } from '@/types'
 import { MOCK, mList, mSave } from '@/lib/mockStorage'
 import { ownerId, ownerScope } from '@/lib/scope'
+import { scopedId, unscopedId } from '@shared/core/household.js'
 import { toStoredInsight } from '@shared/core/insights.js'
 import type { Insight } from '@shared/core/insights.js'
 
@@ -12,6 +13,8 @@ import type { Insight } from '@shared/core/insights.js'
 // com o mesmo dono; as regras aceitam os dois). O documento e montado SO por toStoredInsight: ids,
 // chaves de ciclo e de dia, tipo, severidade e numeros; nunca descricao de lancamento, nome de loja,
 // de categoria ou de pessoa, CPF, conta, cartao nem e-mail.
+// Fase 8: o id do documento leva o prefixo do grupo (hid + '__' + id logico); o corpo e o retorno da
+// leitura continuam com o id logico (documentos antigos, sem prefixo, voltam como estao).
 // A leitura usa so igualdades (dono, pessoa, ciclo), sem orderBy nem limit: nenhum indice novo.
 // A gravacao e melhor esforco: qualquer erro de rede ou de regra e engolido, sem registrar nada.
 
@@ -73,11 +76,12 @@ export async function getVintemInsights(person: PersonType, cycleKey: string): P
     where('cycleKey', '==', cycleKey)
   )
   const snapshot = await getDocs(q)
+  const hid = ownerId()
   return snapshot.docs
     .map((d) => {
       const data = { ...d.data() }
       delete data.ownerId
-      return { ...data, id: d.id, updatedAt: data.updatedAt?.toDate?.() ?? new Date(0) } as VintemInsightDoc
+      return { ...data, id: unscopedId(hid, d.id), updatedAt: data.updatedAt?.toDate?.() ?? new Date(0) } as VintemInsightDoc
     })
     .sort(bySeverity)
 }
@@ -115,8 +119,9 @@ export async function saveVintemInsights(
       return
     }
 
+    const hid = ownerId()
     const results = await Promise.allSettled(
-      todo.map((s) => setDoc(doc(db, COL, s.id), { ...s, ownerId: ownerId(), updatedAt: Timestamp.now() }))
+      todo.map((s) => setDoc(doc(db, COL, scopedId(hid, s.id)), { ...s, ownerId: ownerId(), updatedAt: Timestamp.now() }))
     )
     const done = todo.filter((_, i) => results[i].status === 'fulfilled').map((s) => s.id)
     if (done.length > 0) saveWritten(person, cycleKey, [...written, ...done])

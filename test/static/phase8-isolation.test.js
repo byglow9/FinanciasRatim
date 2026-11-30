@@ -82,3 +82,43 @@ test('so household.service le a colecao households', () => {
   }
   assert.match(code(HOUSEHOLD), /doc\(db, 'households', hid\)/)
 })
+
+// ---------------------------------------------------------------- Tarefa 2: ids com dono
+
+const ALERTS = 'src/services/limitAlerts.service.ts'
+const INSIGHTS = 'src/services/vintemInsights.service.ts'
+
+test('alertas e insights importam scopedId e unscopedId do nucleo', () => {
+  for (const f of [ALERTS, INSIGHTS]) {
+    assert.match(code(f), /import \{ scopedId, unscopedId \} from '@shared\/core\/household\.js'/, f)
+  }
+})
+
+test('alertas: a transacao le e grava so o id com prefixo e a lista devolve o id logico', () => {
+  const src = code(ALERTS)
+  assert.match(src, /const ref = doc\(db, COL, scopedId\(ownerId\(\), draft\.id\)\)/)
+  assert.ok(!/doc\(db, COL, draft\.id\)/.test(src), 'nunca o id sem prefixo na transacao')
+  assert.match(src, /unscopedId\(hid, d\.id\)/)
+  assert.match(src, /docId: d\.id/)
+  // Marcar como lido usa o id real (mapa da lista) ou o id com prefixo, nunca o id logico direto.
+  assert.match(src, /docIds\.get\(mapKey\(id\)\) \?\? scopedId\(ownerId\(\), id\)/)
+  assert.ok(!/updateDoc\(doc\(db, COL, id\)/.test(src))
+  // Ramo MOCK segue sem prefixo.
+  for (const { name, body } of exportedBodies(src).filter((b) => b.name !== 'markLimitAlertsRead')) {
+    assert.match(body, /if \(MOCK\)/, `${name} sem ramo MOCK`)
+  }
+})
+
+test('insights: setDoc com id com prefixo, leitura devolve o id logico e o MOCK fica', () => {
+  const src = code(INSIGHTS)
+  assert.match(src, /setDoc\(doc\(db, COL, scopedId\(hid, s\.id\)\)/)
+  assert.ok(!/doc\(db, COL, s\.id\)/.test(src), 'nunca o id sem prefixo')
+  assert.match(src, /id: unscopedId\(hid, d\.id\)/)
+  assert.match(src, /if \(MOCK\)/)
+  // As chaves de "ja gravado" seguem com o id logico.
+  assert.match(src, /saveWritten\(person, cycleKey, \[\.\.\.written, \.\.\.done\]\)/)
+})
+
+test('LimitAlert tem docId opcional', () => {
+  assert.match(code('src/types/index.ts'), /export interface LimitAlert \{[^}]*docId\?: string/)
+})

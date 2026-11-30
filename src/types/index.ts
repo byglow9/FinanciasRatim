@@ -118,6 +118,8 @@ export interface PersonConfig {
 
 export interface LimitAlert {
   id: string
+  // Id real do documento (com o prefixo do grupo nos novos); so o Firestore preenche.
+  docId?: string
   person: PersonType
   categoryId: string
   threshold: 80 | 100

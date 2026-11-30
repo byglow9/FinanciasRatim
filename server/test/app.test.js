@@ -1,7 +1,11 @@
-import { test, describe, before, after, beforeEach, mock } from 'node:test'
+import { test, describe, before, after, beforeEach, afterEach, mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { createApp } from '../src/app.js'
+import { randomBytes } from 'node:crypto'
 import { monthRange } from '../../shared/core/time.js'
+import { createPluggyPool } from '../src/pluggy-pool.js'
+import { createLimiter } from '../src/limiter.js'
+import { createFakeFirestore } from './_fake-firestore.js'
 
 // Testes HTTP do servidor com verificador de token, banco, Pluggy e sync falsos.
 const ORIGIN = 'https://app.exemplo.test'
@@ -12,6 +16,7 @@ const CLAIMS = {
   'tok-ele': { uid: 'u-ele', hid: 'casalA', person: 'ele' },
   'tok-outro': { uid: 'u-outro', hid: 'casalB', person: 'ele' },
   'tok-semhid': { uid: 'u-sem' },
+  'tok-c': { uid: 'u-c', hid: 'casalC', person: 'ele' },
 }
 
 const verifyToken = async (token) => {
@@ -567,5 +572,204 @@ describe('POST /webhooks/pluggy', () => {
     )
     assert.ok(all.length > 0)
     for (const text of all) assert.equal(text.includes(WH_SECRET), false)
+  })
+})
+
+describe('credenciais da Pluggy por grupo (D-07)', () => {
+  const KEY = randomBytes(32)
+  const ID_B = 'client-id-do-grupo-B-0123456789'
+  const SECRET_B = 'segredo-do-grupo-B-ABCDEF-0123456789'
+  let server
+  let base
+  let db
+  let pool
+  let calls
+  let rejectNext
+  let logs
+
+  const ownerClient = () => ({
+    async createConnectToken(itemId, options) {
+      calls.push(['dono', itemId, options])
+      return { accessToken: 'token-do-dono' }
+    },
+  })
+  const createClient = ({ clientId }) => ({
+    async createConnectToken(itemId, options) {
+      if (rejectNext) throw Object.assign(new Error(`falha ${SECRET_B}`), { response: { statusCode: 401 } })
+      calls.push([clientId, itemId, options])
+      return { accessToken: `token-de-${clientId}` }
+    },
+  })
+
+  const startApp = async ({ keys = [KEY], limiterMax = 5 } = {}) => {
+    pool = createPluggyPool({
+      db,
+      ownerHid: 'casalA',
+      ownerClient: ownerClient(),
+      keys,
+      createClient,
+      limiter: createLimiter({ max: limiterMax, windowMs: 10 * 60_000 }),
+    })
+    const app = createApp({
+      verifyToken,
+      db,
+      pluggy: undefined,
+      pluggyFor: pool.pluggyFor,
+      bank: pool,
+      sync: fakeSync(calls),
+      origins: [ORIGIN],
+      now: () => NOW,
+    })
+    await new Promise((resolve) => {
+      server = app.listen(0, resolve)
+    })
+    base = `http://127.0.0.1:${server.address().port}`
+  }
+
+  beforeEach(async () => {
+    db = createFakeFirestore()
+    calls = []
+    rejectNext = false
+    logs = []
+    for (const level of ['log', 'warn', 'error']) {
+      mock.method(console, level, (...args) => logs.push(args.map(String).join(' ')))
+    }
+    await startApp()
+  })
+
+  afterEach(async () => {
+    mock.restoreAll()
+    await new Promise((resolve) => server.close(resolve))
+  })
+
+  const call = (path, { method = 'GET', token, body, raw } = {}) =>
+    fetch(`${base}${path}`, {
+      method,
+      headers: {
+        ...(body || raw ? { 'content-type': 'application/json' } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: raw ?? (body ? JSON.stringify(body) : undefined),
+    })
+  const put = (token, body) => call('/api/bank/credentials', { method: 'PUT', token, body })
+
+  test('TRACER: o grupo B grava as credenciais cifradas e recebe o connect token criado com o cliente dele', async () => {
+    const saved = await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    assert.equal(saved.status, 200)
+    assert.deepEqual(await saved.json(), { ok: true, configured: true })
+
+    const doc = db.store.get('householdSecrets/casalB')
+    assert.equal(doc.ownerId, 'casalB')
+    assert.equal(JSON.stringify(doc).includes(SECRET_B), false)
+    assert.equal(JSON.stringify(doc).includes(ID_B), false)
+
+    const token = await call('/api/connect-token', { method: 'POST', token: 'tok-outro', body: { person: 'ele' } })
+    assert.equal(token.status, 200)
+    assert.deepEqual(await token.json(), { accessToken: `token-de-${ID_B}` })
+    assert.equal(calls.filter((c) => c[0] === 'dono').length, 0)
+  })
+
+  test('o dono continua com o cliente do ambiente e o grupo sem configuracao recebe 409', async () => {
+    const owner = await call('/api/connect-token', { method: 'POST', token: 'tok-ele', body: { person: 'ele' } })
+    assert.deepEqual(await owner.json(), { accessToken: 'token-do-dono' })
+    assert.equal(calls[0][0], 'dono')
+
+    calls.length = 0
+    const none = await call('/api/connect-token', { method: 'POST', token: 'tok-c', body: { person: 'ele' } })
+    assert.equal(none.status, 409)
+    assert.deepEqual(await none.json(), { error: 'Banco nao configurado' })
+    assert.equal(calls.length, 0)
+  })
+
+  test('a reconexao de um item do grupo tambem usa o cliente do grupo', async () => {
+    await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    db.store.set('bankConnections/item-b-1', { ownerId: 'casalB', person: 'ela' })
+    const res = await call('/api/connect-token', { method: 'POST', token: 'tok-outro', body: { itemId: 'item-b-1' } })
+    assert.deepEqual(await res.json(), { accessToken: `token-de-${ID_B}` })
+    assert.equal(calls.some((c) => c[0] === 'dono'), false)
+    // sem credencial o item do grupo nao cai no cliente do dono
+    db.store.set('bankConnections/item-c-1', { ownerId: 'casalC', person: 'ela' })
+    const none = await call('/api/connect-token', { method: 'POST', token: 'tok-c', body: { itemId: 'item-c-1' } })
+    assert.equal(none.status, 409)
+  })
+
+  test('GET devolve so configured, source e updatedAt, nunca o segredo', async () => {
+    const owner = await call('/api/bank/credentials', { token: 'tok-ele' })
+    assert.deepEqual(await owner.json(), { configured: true, source: 'ambiente', updatedAt: null })
+    const before = await call('/api/bank/credentials', { token: 'tok-outro' })
+    assert.deepEqual(await before.json(), { configured: false, source: 'nenhuma', updatedAt: null })
+
+    await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    const after = await call('/api/bank/credentials', { token: 'tok-outro' })
+    const body = await after.json()
+    assert.deepEqual(Object.keys(body).sort(), ['configured', 'source', 'updatedAt'])
+    assert.equal(body.configured, true)
+    assert.equal(body.source, 'grupo')
+    assert.equal(JSON.stringify(body).includes(SECRET_B), false)
+  })
+
+  test('as rotas exigem token e o hid vem so do token', async () => {
+    assert.equal((await call('/api/bank/credentials')).status, 401)
+    assert.equal((await put(undefined, { clientId: ID_B, clientSecret: SECRET_B })).status, 401)
+    // hid do corpo e ignorado: grava para casalB (do token)
+    const res = await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B, hid: 'casalC', ownerId: 'casalC' })
+    assert.equal(res.status, 200)
+    assert.ok(db.store.has('householdSecrets/casalB'))
+    assert.equal(db.store.has('householdSecrets/casalC'), false)
+  })
+
+  test('erros fixos: 400 formato e dono, 422 recusa, 503 sem chave, 429 freio', async () => {
+    const bad = await put('tok-outro', { clientId: 'curto', clientSecret: SECRET_B })
+    assert.equal(bad.status, 400)
+    assert.deepEqual(await bad.json(), { error: 'Dados invalidos' })
+    assert.equal((await put('tok-ele', { clientId: ID_B, clientSecret: SECRET_B })).status, 400)
+    assert.equal((await call('/api/bank/credentials', { method: 'PUT', token: 'tok-outro' })).status, 400)
+
+    rejectNext = true
+    const rejected = await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    assert.equal(rejected.status, 422)
+    assert.deepEqual(await rejected.json(), { error: 'Pluggy recusou as credenciais' })
+    assert.equal(db.store.size, 0)
+    rejectNext = false
+
+    await new Promise((resolve) => server.close(resolve))
+    db = createFakeFirestore()
+    await startApp({ keys: [] })
+    const off = await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    assert.equal(off.status, 503)
+    assert.deepEqual(await off.json(), { error: 'Credenciais por grupo indisponiveis' })
+
+    await new Promise((resolve) => server.close(resolve))
+    await startApp({ limiterMax: 2 })
+    rejectNext = true
+    await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    const limited = await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B })
+    assert.equal(limited.status, 429)
+    assert.ok(Number(limited.headers.get('retry-after')) >= 1)
+  })
+
+  test('nenhuma resposta nem log contem o segredo, inclusive com corpo malformado e erro do SDK', async () => {
+    const responses = []
+    const keep = async (res) => {
+      responses.push(`${res.status} ${await res.text()}`)
+    }
+    await keep(await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B }))
+    await keep(await call('/api/bank/credentials', { token: 'tok-outro' }))
+    rejectNext = true
+    await keep(await put('tok-outro', { clientId: ID_B, clientSecret: SECRET_B }))
+    // JSON quebrado que carrega o segredo: o padrao do Express ecoaria o trecho no erro e no log
+    await keep(
+      await call('/api/bank/credentials', {
+        method: 'PUT',
+        token: 'tok-outro',
+        raw: `{"clientId":"${ID_B}","clientSecret":"${SECRET_B}`,
+      })
+    )
+    const everything = [...responses, ...logs].join('\n')
+    assert.equal(everything.includes(SECRET_B), false)
+    assert.equal(everything.includes(ID_B), false)
+    assert.equal(everything.includes(KEY.toString('base64')), false)
+    assert.ok(responses[3].startsWith('400 '))
   })
 })

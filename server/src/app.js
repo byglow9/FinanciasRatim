@@ -3,6 +3,7 @@ import cors from 'cors'
 import { Timestamp } from 'firebase-admin/firestore'
 import { monthRange } from '../../shared/core/time.js'
 import { originGuard, requireOwner } from './auth.js'
+import { asResolver } from './pluggy-pool.js'
 import {
   HANDLED_EVENTS,
   ITEM_ID_RE,
@@ -16,11 +17,15 @@ const PEOPLE = ['ele', 'ela']
 // Fabrica do app Express. Tudo que toca o mundo externo entra por `deps`, para teste:
 // verifyToken(token) -> claims; db (Firestore Admin); pluggy; sync; origins; now;
 // webhookSecret (string, lista ou ausente: sem segredo a rota do webhook nao existe).
+// Banco por grupo (D-07): pluggyFor(hid) -> cliente Pluggy do grupo ou nulo (sem ele, usa o `pluggy`
+// unico de antes) e bank (o pool, com status, save e clear) para as rotas de credenciais.
 // O dono dos dados vem sempre de req.owner (token verificado), nunca do corpo (FUND-04).
 export function createApp({
   verifyToken,
   db,
   pluggy,
+  pluggyFor,
+  bank,
   sync,
   origins,
   now = () => new Date(),
@@ -49,6 +54,9 @@ export function createApp({
       throw new Error('rota publica invalida: o caminho de cada router deve comecar com /public/')
     }
   }
+
+  // Resolvedor do cliente Pluggy por grupo; um cliente fixo (testes antigos) vira um resolvedor.
+  const resolve = pluggyFor ?? bank?.pluggyFor ?? asResolver(pluggy)
 
   const app = express()
   // Atras do proxy (Railway) o IP real vem do cabecalho; numero de saltos confiaveis (0 = desligado).
@@ -132,14 +140,58 @@ export function createApp({
           return res.status(403).json({ error: 'Sem acesso' })
         }
         // A pessoa e a do documento, nunca a do corpo.
-        const { accessToken } = await pluggy.createConnectToken(itemId, { clientUserId: doc.person })
+        const client = await resolve(req.owner.hid)
+        if (!client) return res.status(409).json({ error: 'Banco nao configurado' })
+        const { accessToken } = await client.createConnectToken(itemId, { clientUserId: doc.person })
         return res.json({ accessToken })
       }
       if (!PEOPLE.includes(person)) return res.status(400).json({ error: 'Pessoa invalida' })
-      const { accessToken } = await pluggy.createConnectToken(undefined, { clientUserId: person })
+      const client = await resolve(req.owner.hid)
+      if (!client) return res.status(409).json({ error: 'Banco nao configurado' })
+      const { accessToken } = await client.createConnectToken(undefined, { clientUserId: person })
       res.json({ accessToken })
     })
   )
+
+  // Credenciais da Pluggy por grupo (D-07). O grupo vem so do token; o segredo nunca volta na
+  // resposta, no log nem no erro: so codigos fixos. Sem o pool as rotas nao existem.
+  if (bank) {
+    const BANK_ERRORS = {
+      'invalid-input': [400, 'Dados invalidos'],
+      'pluggy-rejected': [422, 'Pluggy recusou as credenciais'],
+      'pluggy-unavailable': [502, 'Pluggy indisponivel'],
+      'secrets-disabled': [503, 'Credenciais por grupo indisponiveis'],
+      'rate-limited': [429, 'Muitas tentativas'],
+    }
+    const bankHandle = (fn) => (req, res) =>
+      fn(req, res).catch((err) => {
+        const code = typeof err?.code === 'string' ? err.code : 'erro'
+        console.error(`[bank] ${req.method} ${req.path}:`, code)
+        const mapped = BANK_ERRORS[code]
+        if (!mapped) return res.status(500).json({ error: 'Erro interno' })
+        if (code === 'rate-limited' && Number.isFinite(err.retryAfterMs)) {
+          res.set('Retry-After', String(Math.max(1, Math.ceil(err.retryAfterMs / 1000))))
+        }
+        res.status(mapped[0]).json({ error: mapped[1] })
+      })
+
+    app.get(
+      '/api/bank/credentials',
+      bankHandle(async (req, res) => {
+        const { configured, source, updatedAt } = await bank.status(req.owner.hid)
+        res.set('Cache-Control', 'no-store').json({ configured, source, updatedAt })
+      })
+    )
+
+    app.put(
+      '/api/bank/credentials',
+      bankHandle(async (req, res) => {
+        const { clientId, clientSecret } = req.body ?? {}
+        await bank.save(req.owner.hid, { clientId, clientSecret })
+        res.set('Cache-Control', 'no-store').json({ ok: true, configured: true })
+      })
+    )
+  }
 
   // Registra o banco recém-conectado para uma pessoa e já faz a primeira importação.
   app.post(
@@ -209,6 +261,16 @@ export function createApp({
       res.json({ results: await sync.syncAll(db, pluggy, { hid: req.owner.hid }) })
     })
   )
+
+  // Ultimo tratador: corpo malformado ou grande demais e qualquer erro fora das rotas respondem com
+  // texto fixo e o log leva so o tipo. O padrao do Express devolveria o trecho do corpo (que pode
+  // conter o segredo digitado) e o registraria no console.
+  app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err)
+    const status = err?.status === 413 ? 413 : err?.status === 400 || err?.type?.startsWith?.('entity.') ? 400 : 500
+    console.error(`[api] ${req.method} ${req.path}:`, String(err?.type ?? err?.code ?? 'erro'))
+    res.status(status).json({ error: status === 413 ? 'Corpo grande demais' : status === 400 ? 'Dados invalidos' : 'Erro interno' })
+  })
 
   return app
 }

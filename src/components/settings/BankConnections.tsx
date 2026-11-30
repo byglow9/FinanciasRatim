@@ -8,8 +8,10 @@ import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/chip'
 import { Notice } from '@/components/ui/notice'
 import { Sheet } from '@/components/ui/sheet'
+import { BankCredentialsSection } from '@/components/settings/BankCredentialsSection'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { useArea } from '@/contexts/AreaContext'
+import { useBankCredentials } from '@/hooks/useBankCredentials'
 import { useNow } from '@/hooks/useNow'
 import { useReadOnly } from '@/hooks/useReadOnly'
 import { cn } from '@/lib/utils'
@@ -114,6 +116,7 @@ export function BankConnections({ subtitle }: BankConnectionsProps) {
   const [removing, setRemoving] = useState(false)
   const [removeFailed, setRemoveFailed] = useState(false)
   const now = useNow(60_000)
+  const credentials = useBankCredentials()
 
   useEffect(() => subscribeBankConnections(setConnections), [])
 
@@ -263,6 +266,7 @@ export function BankConnections({ subtitle }: BankConnectionsProps) {
         </p>
       ) : (
         <>
+          <BankCredentialsSection status={credentials.status} onChanged={credentials.reload} />
           {connections.length === 0 ? (
             <p className="text-xs font-normal text-muted-foreground">Nenhum banco conectado.</p>
           ) : (

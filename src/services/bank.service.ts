@@ -1,6 +1,7 @@
 import { collection, onSnapshot, query } from 'firebase/firestore'
 import { auth, db } from '@/lib/firebase'
 import { ownerScope } from '@/lib/scope'
+import { apiFetch, ApiError } from '@/lib/api'
 import type { PersonType } from '@/types'
 
 export interface BankConnection {
@@ -94,3 +95,71 @@ export const removeConnection = (itemId: string) =>
   api<{ ok: true }>(`/api/connections/${encodeURIComponent(itemId)}`, { method: 'DELETE' })
 
 export const syncNow = () => api<{ results: SyncSummary[] }>('/api/sync', { method: 'POST' })
+
+// Credenciais da Pluggy por grupo (D-07). O servidor nunca devolve o segredo nem o client ID:
+// so o estado (configurado, de onde vem e quando foi salvo). Os erros viram motivos fixos; o texto
+// do servidor nunca chega a tela.
+export type BankCredentialsSource = 'ambiente' | 'grupo' | 'nenhuma'
+
+export interface BankCredentialsStatus {
+  configured: boolean
+  source: BankCredentialsSource
+  updatedAt: string | null
+}
+
+export type BankCredentialsReason = 'invalido' | 'recusado' | 'limite' | 'indisponivel' | 'falhou'
+
+export class BankCredentialsError extends Error {
+  readonly reason: BankCredentialsReason
+
+  constructor(reason: BankCredentialsReason) {
+    super(reason)
+    this.name = 'BankCredentialsError'
+    this.reason = reason
+  }
+}
+
+function toReason(err: unknown): BankCredentialsReason {
+  if (!(err instanceof ApiError) || err.code !== 'http') return 'falhou'
+  if (err.status === 400) return 'invalido'
+  if (err.status === 422) return 'recusado'
+  if (err.status === 429) return 'limite'
+  if (err.status === 502 || err.status === 503) return 'indisponivel'
+  return 'falhou'
+}
+
+export async function getBankCredentials(): Promise<BankCredentialsStatus> {
+  try {
+    const body = await apiFetch<Partial<BankCredentialsStatus>>('/api/bank/credentials', {}, { auth: true })
+    const source: BankCredentialsSource =
+      body.source === 'ambiente' || body.source === 'grupo' ? body.source : 'nenhuma'
+    return {
+      configured: source !== 'nenhuma',
+      source,
+      updatedAt: typeof body.updatedAt === 'string' ? body.updatedAt : null,
+    }
+  } catch (err) {
+    throw new BankCredentialsError(toReason(err))
+  }
+}
+
+// O segredo vai so no corpo desta chamada; nao e guardado, logado nem posto em URL.
+export async function saveBankCredentials(clientId: string, clientSecret: string): Promise<void> {
+  try {
+    await apiFetch<{ ok: true }>(
+      '/api/bank/credentials',
+      { method: 'PUT', body: JSON.stringify({ clientId, clientSecret }) },
+      { auth: true }
+    )
+  } catch (err) {
+    throw new BankCredentialsError(toReason(err))
+  }
+}
+
+export async function removeBankCredentials(): Promise<void> {
+  try {
+    await apiFetch<{ ok: true }>('/api/bank/credentials', { method: 'DELETE' }, { auth: true })
+  } catch (err) {
+    throw new BankCredentialsError(toReason(err))
+  }
+}

@@ -16,12 +16,22 @@ export const INCOME_MAX_CENTS = 99_999_999
  */
 
 /**
- * Configuracao por pessoa guardada em settings.
+ * Segundo pagamento de quem recebe em duas vezes: `day` (diferente de salaryDay),
+ * `cents` (parte dele na renda base) e `overrides` (ciclo YYYY-MM para a parte
+ * dele naquele ciclo). A 1a parte nunca e gravada: e o total menos a 2a.
+ * @typedef {{ day: number, cents: number, overrides: Record<string, number> }} SecondPay
+ */
+
+/**
+ * Configuracao por pessoa guardada em settings. salaryDay e o 1o pagamento (abre
+ * o ciclo) e expectedIncomeCents e o total do mes; sem segundo pagamento a chave
+ * secondPay nao existe.
  * @typedef {{
  *   salaryDay: number,
  *   expectedIncomeCents: number,
  *   incomeOverrides: Record<string, number>,
  *   limits: Record<string, LimitEntry[]>,
+ *   secondPay?: SecondPay,
  * }} PersonConfig
  */
 
@@ -69,6 +79,45 @@ function isLimitCents(v) {
  */
 function isIncomeCents(v) {
   return isInt(v) && v >= 0 && v <= INCOME_MAX_CENTS
+}
+
+/**
+ * @param {unknown} v
+ * @returns {v is number}
+ */
+function isDayOfMonth(v) {
+  return isInt(v) && v >= 1 && v <= 31
+}
+
+/**
+ * Mapa de renda por ciclo saneado: so chave YYYY-MM segura e valor de renda.
+ * @param {unknown} raw
+ * @returns {Record<string, number>}
+ */
+function cleanIncomeMap(raw) {
+  /** @type {Record<string, number>} */
+  const out = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [key, value] of Object.entries(raw)) {
+    if (UNSAFE_KEYS.has(key)) continue
+    if (isCycleKey(key) && isIncomeCents(value)) out[key] = value
+  }
+  return out
+}
+
+/**
+ * Segundo pagamento saneado, ou null quando ausente ou invalido (vale como
+ * recebimento unico).
+ * @param {unknown} raw
+ * @param {number} salaryDay
+ * @param {number} totalCents renda base, teto da parte
+ * @returns {SecondPay | null}
+ */
+function cleanSecondPay(raw, salaryDay, totalCents) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const { day, cents, overrides } = /** @type {Record<string, unknown>} */ (raw)
+  if (!isDayOfMonth(day) || day === salaryDay || !isIncomeCents(cents)) return null
+  return { day, cents: Math.min(cents, totalCents), overrides: cleanIncomeMap(overrides) }
 }
 
 /**
@@ -172,19 +221,9 @@ function cleanHistory(raw) {
  */
 export function normalizePersonConfig(raw) {
   const src = /** @type {Record<string, unknown>} */ (raw && typeof raw === 'object' ? raw : {})
-  const salaryDay =
-    isInt(src.salaryDay) && src.salaryDay >= 1 && src.salaryDay <= 31 ? src.salaryDay : 1
+  const salaryDay = isDayOfMonth(src.salaryDay) ? src.salaryDay : 1
   const expectedIncomeCents = isIncomeCents(src.expectedIncomeCents) ? src.expectedIncomeCents : 0
-
-  /** @type {Record<string, number>} */
-  const incomeOverrides = {}
-  const rawOverrides = src.incomeOverrides
-  if (rawOverrides && typeof rawOverrides === 'object' && !Array.isArray(rawOverrides)) {
-    for (const [key, value] of Object.entries(rawOverrides)) {
-      if (UNSAFE_KEYS.has(key)) continue
-      if (isCycleKey(key) && isIncomeCents(value)) incomeOverrides[key] = value
-    }
-  }
+  const incomeOverrides = cleanIncomeMap(src.incomeOverrides)
 
   /** @type {Record<string, LimitEntry[]>} */
   const limits = {}
@@ -196,18 +235,67 @@ export function normalizePersonConfig(raw) {
       if (clean.length > 0) limits[categoryId] = clean
     }
   }
-  return { salaryDay, expectedIncomeCents, incomeOverrides, limits }
+  // Toda gravacao regrava o no inteiro: o que nao for copiado aqui e apagado.
+  const secondPay = cleanSecondPay(src.secondPay, salaryDay, expectedIncomeCents)
+  const out = { salaryDay, expectedIncomeCents, incomeOverrides, limits }
+  return secondPay === null ? out : { ...out, secondPay }
 }
 
 /**
- * Novo dia do salario (1 a 31). Imutavel.
+ * Novo dia do salario (1 a 31), diferente do dia do 2o pagamento. Imutavel.
  * @param {unknown} config
  * @param {number} day
  * @returns {PersonConfig}
  */
 export function setSalaryDay(config, day) {
-  if (!isInt(day) || day < 1 || day > 31) throw new Error('Dia do salario invalido')
-  return { ...normalizePersonConfig(config), salaryDay: day }
+  if (!isDayOfMonth(day)) throw new Error('Dia do salario invalido')
+  const base = normalizePersonConfig(config)
+  if (base.secondPay?.day === day) throw new Error('Dias de pagamento iguais')
+  return { ...base, salaryDay: day }
+}
+
+/**
+ * Dias de pagamento (D-01, D-02). `secondDay` nulo desliga o segundo pagamento.
+ * Ligando, o total base e dividido meio a meio; ja ligado, so os dias mudam.
+ * Imutavel.
+ * @param {unknown} config
+ * @param {number} firstDay 1o pagamento, que abre o ciclo
+ * @param {number | null} secondDay
+ * @returns {PersonConfig}
+ */
+export function setPaySchedule(config, firstDay, secondDay) {
+  if (!isDayOfMonth(firstDay) || (secondDay !== null && !isDayOfMonth(secondDay))) {
+    throw new Error('Dia do salario invalido')
+  }
+  if (firstDay === secondDay) throw new Error('Dias de pagamento iguais')
+  const { secondPay, ...base } = normalizePersonConfig(config)
+  if (secondDay === null) return { ...base, salaryDay: firstDay }
+  const cents = secondPay?.cents ?? Math.floor(base.expectedIncomeCents / 2)
+  const overrides = secondPay?.overrides ?? {}
+  return { ...base, salaryDay: firstDay, secondPay: { day: secondDay, cents, overrides } }
+}
+
+/**
+ * Quanto entra em cada pagamento num ciclo (cycleKey null: renda base). A 2a
+ * parte e, nesta ordem: a propria do ciclo; a metade, se o total do ciclo difere
+ * da base (D-09); senao a da base. A 1a e o total menos a 2a.
+ * @param {unknown} config
+ * @param {string | null} cycleKey YYYY-MM
+ * @returns {{ totalCents: number, firstCents: number, secondCents: number } | null}
+ *   null sem segundo pagamento
+ */
+export function incomePartsForCycle(config, cycleKey) {
+  const cfg = normalizePersonConfig(config)
+  const { secondPay } = cfg
+  if (!secondPay) return null
+  /** @param {Record<string, number>} map */
+  const ofCycle = (map) =>
+    cycleKey !== null && Object.prototype.hasOwnProperty.call(map, cycleKey) ? map[cycleKey] : undefined
+  const totalCents = ofCycle(cfg.incomeOverrides) ?? cfg.expectedIncomeCents
+  const fallback =
+    totalCents !== cfg.expectedIncomeCents ? Math.floor(totalCents / 2) : secondPay.cents
+  const secondCents = Math.min(ofCycle(secondPay.overrides) ?? fallback, totalCents)
+  return { totalCents, firstCents: totalCents - secondCents, secondCents }
 }
 
 /**

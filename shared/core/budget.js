@@ -13,6 +13,10 @@
 // hoje. Ritmo (D-07) compara o gasto com o esperado ate hoje em 5 niveis.
 // "O mes em uma conta" (LIM-05) mostra Entra, Fixos, Dia a dia e Sobra; a Sobra
 // do ciclo atual e uma projecao pela media diaria (PR-05), a do passado e real.
+// Recebimento em duas partes (Fase 9): o ciclo continua um por mes e o numero do
+// mes nao muda; nextPay so acrescenta quanto ja ha ate o 2o pagamento (D-05),
+// contando a 1a parte desde o dia combinado (D-07) e nunca acima do Pode gastar
+// (D-08).
 // Premissas implementadas: PR-01, PR-02 (conta paga pelo banco conta duas vezes,
 // sem casamento), PR-05 (projecao por media diaria), PR-06 (Investimentos conta
 // como gasto), PR-07 (categoria arquivada: limite ignorado no ciclo atual),
@@ -20,11 +24,11 @@
 //
 // Tudo em centavos inteiros e sem relogio: o "agora" e sempre argumento.
 
-import { DEFAULT_TZ } from './time.js'
+import { DEFAULT_TZ, zonedParts } from './time.js'
 import { toCents } from './ledger.js'
 import { resolveCategoryId } from './categories.js'
-import { billOccurrences, cycleDay, daysLeftInCycle, isCycleOver } from './cycle.js'
-import { limitState, limitsForCycle, normalizePersonConfig } from './limits.js'
+import { billOccurrences, cycleDay, daysLeftInCycle, isCycleOver, isInCycle, secondPayDate } from './cycle.js'
+import { incomePartsForCycle, limitState, limitsForCycle, normalizePersonConfig } from './limits.js'
 
 /**
  * Lancamento em reais, como o app guarda. Compra do cartao (cardKind purchase)
@@ -128,7 +132,14 @@ import { limitState, limitsForCycle, normalizePersonConfig } from './limits.js'
  *   verdictSuppressed: boolean,
  *   monthInOne: MonthInOne,
  *   counts: { ok: number, warn: number, over: number, total: number },
+ *   twoPay: boolean,
+ *   nextPay: NextPay | null,
  * }} BudgetView
+ */
+
+/**
+ * Ate o 2o pagamento: a data dele e quanto ja ha ate la (pode ser negativo).
+ * @typedef {{ date: DateParts, availableCents: number }} NextPay
  */
 
 /**
@@ -507,6 +518,55 @@ export function previewLaunch(view, kind, cents) {
 }
 
 /**
+ * "Ate dia X" de quem recebe em duas vezes. Recebido e o maior entre a 1a parte
+ * do ciclo e as entradas ate hoje; saem as contas que vencem antes do 2o
+ * pagamento (e as ja pagas, mesmo que vencam depois) e os gastos datados antes
+ * dele. Null sem 2o pagamento, sem renda, fora do ciclo corrente ou do dia do
+ * 2o pagamento em diante.
+ * @param {{
+ *   now: Date,
+ *   cycle: Cycle,
+ *   config: PersonConfig,
+ *   income: IncomeResult,
+ *   transactions: Tx[],
+ *   bills: BillsResult,
+ *   safeCents: number,
+ *   tz: string,
+ * }} args os lancamentos ja sao so os do ciclo
+ * @returns {NextPay | null}
+ */
+function nextPayFor({ now, cycle, config, income, transactions, bills, safeCents, tz }) {
+  const parts = incomePartsForCycle(config, cycle.key)
+  if (!parts || !config.secondPay || !income.hasIncome || !isInCycle(now, cycle)) return null
+  const date = secondPayDate(cycle, config.secondPay.day, tz)
+  if (!date) return null
+  const today = dateKey(zonedParts(now, tz))
+  const next = dateKey(date)
+  if (today >= next) return null
+
+  let receivedCents = 0
+  let spentCents = 0
+  for (const tx of transactions) {
+    const cents = toCents(tx.amount)
+    if (!Number.isFinite(cents)) continue
+    const day = dateKey(zonedParts(tx.date, tz))
+    if (tx.type === 'entrada' && tx.transfer !== true && day <= today) receivedCents += cents
+    else if (isDayToDay(tx) && day < next) spentCents += cents
+  }
+  let fixedCents = 0
+  for (const item of bills.items) {
+    if (item.paid || dateKey(item.occurrence) < next) fixedCents += item.costCents
+  }
+
+  const cash = safeToSpend({
+    incomeCents: Math.max(parts.firstCents, receivedCents),
+    fixedCents,
+    spentCents,
+  })
+  return { date, availableCents: Math.min(cash, safeCents) }
+}
+
+/**
  * Composicao unica do numero do ciclo. Home, sheet, Central e alertas consomem
  * so isto. Lancamentos fora da janela do ciclo sao ignorados.
  * @param {{
@@ -603,5 +663,16 @@ export function buildBudgetView({
       isPast,
     }),
     counts,
+    twoPay: cfg.secondPay !== undefined,
+    nextPay: nextPayFor({
+      now,
+      cycle,
+      config: cfg,
+      income,
+      transactions: inCycle,
+      bills: billsResult,
+      safeCents,
+      tz,
+    }),
   }
 }

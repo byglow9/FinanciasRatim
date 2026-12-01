@@ -109,11 +109,21 @@ export interface LimitEntry {
   cents: number | null
 }
 
+// Segundo pagamento de quem recebe em duas vezes: cents e a parte dele na renda base e overrides a
+// parte dele por ciclo (YYYY-MM). A 1a parte e o total menos esta.
+export interface SecondPay {
+  day: number
+  cents: number
+  overrides: Record<string, number>
+}
+
 export interface PersonConfig {
   salaryDay: number
   expectedIncomeCents: number
   incomeOverrides: Record<string, number>
   limits: Record<string, LimitEntry[]>
+  // Ausente para quem recebe uma vez; nunca null.
+  secondPay?: SecondPay
 }
 
 export interface LimitAlert {

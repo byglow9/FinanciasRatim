@@ -10,14 +10,16 @@ import { MoneyKeypad, MoneyValue } from '@/components/ui/money-keypad'
 import { Notice } from '@/components/ui/notice'
 import { Sheet } from '@/components/ui/sheet'
 import { useToast } from '@/components/ui/toast'
+import { Switch } from '@/components/ui/switch'
 import { DayPicker } from '@/components/settings/DayPicker'
 import { FieldRow } from '@/components/settings/FieldRow'
+import { PayDaysSheet } from '@/components/settings/PayDaysSheet'
 import { SettingsCard } from '@/components/settings/SettingsCard'
 import { useCycleBudget } from '@/hooks/useCycleBudget'
 import { cn } from '@/lib/utils'
 import { isRuleError } from '@/lib/errors'
 import { cycleLabel, formatMoney } from '@shared/core/format.js'
-import { setExpectedIncome, setSalaryDay } from '@shared/core/limits.js'
+import { setExpectedIncome, setPaySchedule, setSalaryDay } from '@shared/core/limits.js'
 
 const READ_ONLY_HINT = 'Volte ao seu perfil para editar'
 const SAVE_FAILED = 'Não foi possível salvar. Confira a conexão e tente de novo.'
@@ -27,6 +29,7 @@ const CORE_ERRORS: Record<string, string> = {
   'Dia do salario invalido': 'Dia do salário inválido. Escolha um dia de 1 a 31.',
   'Renda invalida': 'Renda inválida. Use até R$ 999.999,99.',
   'Ciclo invalido': 'Ciclo inválido. Feche e abra a renda de novo.',
+  'Dias de pagamento iguais': 'Escolha dois dias diferentes.',
 }
 
 type IncomeScope = 'todos' | 'ciclo'
@@ -123,6 +126,13 @@ export function CycleIncomeCard() {
   const [dayError, setDayError] = useState<string | null>(null)
   const [dayFailed, setDayFailed] = useState(false)
   const [daySaving, setDaySaving] = useState(false)
+
+  const [payDaysOpen, setPayDaysOpen] = useState(false)
+  // Muda a cada abertura: a folha remonta e o rascunho volta ao valor inicial.
+  const [payDaysSession, setPayDaysSession] = useState(0)
+  const [twoPaySaving, setTwoPaySaving] = useState(false)
+  const [twoPayError, setTwoPayError] = useState<string | null>(null)
+  const [twoPayFailed, setTwoPayFailed] = useState(false)
 
   const openDay = () => {
     if (locked) return
@@ -227,6 +237,30 @@ export function CycleIncomeCard() {
     show('Salvo')
   }
 
+  // Ligar abre a escolha do 2º dia (so grava ao salvar); desligar grava direto. Nenhum dos dois
+  // muda o ciclo nem os totais, por isso os avisos nao precisam ser reavaliados.
+  const toggleTwoPay = async (next: boolean) => {
+    if (locked || twoPaySaving) return
+    setTwoPayError(null)
+    setTwoPayFailed(false)
+    if (next) {
+      setPayDaysSession((n) => n + 1)
+      setPayDaysOpen(true)
+      return
+    }
+    setTwoPaySaving(true)
+    try {
+      await updatePersonConfig(person, (cur) => setPaySchedule(cur, cur.salaryDay, null))
+    } catch (err) {
+      setTwoPaySaving(false)
+      if (isRuleError(err)) setTwoPayError(coreMessage(err))
+      else setTwoPayFailed(true)
+      return
+    }
+    setTwoPaySaving(false)
+    show('Salvo')
+  }
+
   const incomeLabel = `Renda esperada de ${personName}`
 
   return (
@@ -241,6 +275,33 @@ export function CycleIncomeCard() {
       <p className="text-xs font-normal text-muted-foreground">
         O ciclo começa nesse dia e termina na véspera do próximo. Em meses sem esse dia, vale o último dia do mês.
       </p>
+      <div>
+        <div
+          className={cn(
+            'flex min-h-14 items-center justify-between gap-3 rounded-2xl bg-surface-2 px-4 py-1',
+            locked && 'opacity-60'
+          )}
+        >
+          <span className="text-base font-normal">Recebo em duas vezes</span>
+          <Switch
+            ariaLabel="Recebo em duas vezes"
+            checked={config.secondPay !== undefined}
+            onCheckedChange={(next) => void toggleTwoPay(next)}
+            disabled={locked || twoPaySaving}
+          />
+        </div>
+        {locked ? <p className="mt-1 text-xs font-normal text-muted-foreground">{READ_ONLY_HINT}</p> : null}
+        {twoPayError ? (
+          <p role="alert" className="mt-1 text-xs font-normal text-danger-ink">
+            {twoPayError}
+          </p>
+        ) : null}
+        {twoPayFailed ? (
+          <Notice tone="danger" className="mt-3">
+            {SAVE_FAILED}
+          </Notice>
+        ) : null}
+      </div>
       <FieldRow
         label={incomeLabel}
         value={config.expectedIncomeCents > 0 ? formatMoney(config.expectedIncomeCents) : 'Definir'}
@@ -288,6 +349,14 @@ export function CycleIncomeCard() {
           Salvar renda esperada
         </Button>
       </Sheet>
+
+      <PayDaysSheet
+        key={payDaysSession}
+        open={payDaysOpen}
+        onClose={() => setPayDaysOpen(false)}
+        person={person}
+        locked={locked}
+      />
 
       <Sheet open={dayOpen} onClose={closeDay} title="Dia em que recebo o salário">
         <DayPicker value={dayDraft} onChange={pickDay} />

@@ -216,6 +216,19 @@ export function billOccurrences(dueDay, cycle, tz = DEFAULT_TZ) {
 }
 
 /**
+ * Data do segundo pagamento dentro do ciclo: a primeira ocorrencia do dia
+ * estritamente depois do inicio. Null quando os dois dias caem na mesma data
+ * (dias 28 ou maiores perto de fevereiro).
+ * @param {Cycle} cycle
+ * @param {number} day dia do 2o pagamento, de 1 a 31
+ * @param {string} [tz]
+ * @returns {DateParts | null}
+ */
+export function secondPayDate(cycle, day, tz = DEFAULT_TZ) {
+  return billOccurrences(day, cycle, tz).find((d) => daysBetweenParts(cycle.startParts, d) > 0) ?? null
+}
+
+/**
  * Primeira data de vencimento em ou depois de hoje (calendario do fuso).
  * @param {number} dueDay dia de vencimento de 1 a 31
  * @param {Date} now

@@ -26,6 +26,7 @@ import { Notice } from '@/components/ui/notice'
 import { Button } from '@/components/ui/button'
 import { arcToneFor } from '@/lib/rhythm'
 import { expandIdFromHash } from '@/lib/limitHash'
+import { cn } from '@/lib/utils'
 import { formatMoney, perDayReais, plural, shortDate } from '@shared/core/format.js'
 
 const LINK_BUTTON =
@@ -133,6 +134,16 @@ export function DashboardPage() {
         ? `Pode gastar agora: ${formatMoney(view.safeCents)}. Sem folga neste ciclo`
         : `Pode gastar agora: ${formatMoney(view.safeCents)}, ${perDay} por dia`
   }
+  // Quem recebe em duas vezes: o que ja ha ate o 2o pagamento, pronto do nucleo.
+  let nextPayText = ''
+  if (view?.nextPay) {
+    const { date, availableCents } = view.nextPay
+    nextPayText =
+      availableCents < 0
+        ? `Até dia ${date.day} faltam ${formatMoney(Math.abs(availableCents))}`
+        : `Até dia ${date.day} você tem ${formatMoney(availableCents)}`
+    if (live) live = `${live}. ${nextPayText}`
+  }
 
   return (
     <div className="mx-auto w-full max-w-[480px] space-y-4 md:max-w-[560px]">
@@ -179,7 +190,7 @@ export function DashboardPage() {
         {view && !noIncome && (
           <>
             <p className="mt-2 text-base font-bold text-muted-foreground">
-              {past ? (negative ? 'Passou no ciclo' : 'Sobrou no ciclo') : 'Pode gastar'}
+              {past ? (negative ? 'Passou no ciclo' : 'Sobrou no ciclo') : view.twoPay ? 'Pode gastar no mês' : 'Pode gastar'}
             </p>
             <div>
               <MoneyValue cents={view.safeCents} tone={negative && !suppressed ? 'danger' : 'default'} />
@@ -191,6 +202,11 @@ export function DashboardPage() {
                   ? 'Sem folga neste ciclo'
                   : `${perDay} por dia · ${plural(view.daysLeft, 'dia', 'dias')} até ${shortDate(cycle.endParts)}`}
             </p>
+            {view.nextPay && (
+              <p className={cn('mt-1 text-base font-bold', view.nextPay.availableCents < 0 && !suppressed && 'text-danger-ink')}>
+                {nextPayText}
+              </p>
+            )}
             {!past && (
               <div className="mt-2">
                 <RhythmPill level={view.rhythmLevel} suppressed={suppressed} />

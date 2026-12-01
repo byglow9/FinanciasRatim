@@ -18,6 +18,13 @@ Quem recebe o salário em dois dias do mês (metade em um, metade no outro) conf
 - **D-04:** Limites por categoria, relatórios e histórico não mudam.
 - **D-05:** Mostrar "Pode gastar no mês" (como hoje) e, abaixo, "Até dia X você tem", considerando só o dinheiro já recebido e descontando as contas fixas que vencem antes do próximo pagamento.
 - **D-06:** Quem recebe uma vez só não percebe mudança nenhuma; documentos antigos continuam válidos sem migração.
+- **D-07:** A parte conta como recebida a partir do dia combinado, mesmo que o banco ainda não mostre a entrada.
+- **D-08:** "Até dia X você tem" mostra o **menor** entre ele e o "Pode gastar" do mês.
+- **D-09:** Ao ajustar uma parte, a outra compensa e o total fica igual; digitar um total novo volta ao meio a meio.
+- **D-10:** A pessoa informa qual é o primeiro pagamento, e o ciclo começa nele (vale também para dias como 20 e 5).
+- **D-11:** Falas do OINC e IA ficam como estão nesta fase; tratar "salário em duas vezes" nelas fica anotado para depois (recomendação não contestada pelo dono).
+- **D-12:** "Por dia", ritmo, arco, prévia do lançamento e aba Casal continuam mensais (idem).
+- Só dias fixos do mês; pagamento em dia útil está fora do escopo.
 
 ### Claude's Discretion
 - Formato do dado em `personConfig`.

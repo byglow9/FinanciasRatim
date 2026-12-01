@@ -2,7 +2,9 @@
 
 **Researched:** 2026-12-01
 **Domain:** In-repo change to the pay cycle, income config and the Home number (React 19 + `shared/core` pure ESM + Firestore settings)
-**Confidence:** HIGH for the code map and mechanics; the product rules listed under Open Questions are not decided
+**Confidence:** HIGH for the code map and mechanics; the product rules listed under Open Questions were decided afterwards (D-07..D-12)
+
+> **Update after research:** the owner answered the open questions. D-07..D-12 in `09-CONTEXT.md` are locked and override anything here. The text below was aligned with them.
 
 <user_constraints>
 ## User Constraints (from CONTEXT.md)
@@ -14,6 +16,7 @@
 - **D-04:** Limites por categoria, relatórios e histórico não mudam.
 - **D-05:** Mostrar "Pode gastar no mês" (como hoje) e, abaixo, "Até dia X você tem", considerando só o dinheiro já recebido e descontando as contas fixas que vencem antes do próximo pagamento.
 - **D-06:** Quem recebe uma vez só não percebe mudança nenhuma; documentos antigos continuam válidos sem migração.
+- **D-07 to D-12:** decided after this research; read them in `09-CONTEXT.md` (see also Open Questions (RESOLVED) below).
 
 ### Claude's Discretion
 - Formato do dado em `personConfig`.
@@ -44,9 +47,9 @@ The phase is small and local. The cycle already starts on `personConfig.salaryDa
 
 The one real trap in the data layer: `normalizePersonConfig` rebuilds the object from four known keys and every write replaces the whole person node, so any new field is silently erased unless the normalizer carries it. [VERIFIED: probe run this session against `shared/core/limits.js`]
 
-The real design difficulty is "Até dia X você tem". The app has no account balance; it has expected income, recorded entries and cycle expenses. The number is a budget figure: money counted as received so far, minus fixed bills up to the next payment, minus spending so far. Followed literally, it can be **larger** than "Pode gastar no mês" when the second part is small and big bills fall after it. That and a few other points need the owner.
+The real design difficulty is "Até dia X você tem". The app has no account balance; it has expected income, recorded entries and cycle expenses. The number is a budget figure: money counted as received so far, minus fixed bills up to the next payment, minus spending so far. Followed literally, it can be **larger** than "Pode gastar no mês" when the second part is small and big bills fall after it. Resolved by D-08: show the smaller of the two.
 
-**Primary recommendation:** add optional `personConfig.{p}.secondPay`, keep `salaryDay` + `expectedIncomeCents` meaning exactly what they mean today, compute `view.nextPay` inside `buildBudgetView`, show it only on the Home, and do not touch Casal, push, AI or OINC without the owner's answer.
+**Primary recommendation:** add optional `personConfig.{p}.secondPay`, keep `salaryDay` + `expectedIncomeCents` meaning exactly what they mean today, compute `view.nextPay` inside `buildBudgetView`, show it only on the Home, and do not touch Casal, push, AI or OINC (D-11, D-12).
 
 ## Architectural Responsibility Map
 
@@ -145,7 +148,7 @@ Rules: `firestore.rules:22-39` validates only id and `ownerId` for `settings`; n
 | Reports (`ReportsPage`, `series.js`, charts) | cycle only | None (D-04) |
 | Push: `server/src/push/notifier.js:30-40,254,347`, `repo.js:108` | cycle, limit rows, normalized config | None. Limit and due pushes do not use income |
 | AI: `server/src/ai/snapshot.js:595-599`, `speech.js:332`, `shared/core/aiSummary.js:256-283` | `salaryDay`, `podeGastar`, `renda`, `ciclo.diasRestantes` | None. The summary copies fields explicitly, so `nextPay` does not leak to the AI |
-| OINC: `shared/core/oincFacts.js:524-545,708-730`, `useOincFacts`, phrase banks | `safeCents`, `daysLeft`, "salário" wording | None unless the owner asks (see below) |
+| OINC: `shared/core/oincFacts.js:524-545,708-730`, `useOincFacts`, phrase banks | `safeCents`, `daysLeft`, "salário" wording | None (D-11; see below) |
 | Onboarding (`onboardingScenes.ts`) | static "Pode gastar" picture | None |
 | Invite signup (`server/src/invites.js:291-292`, `householdDefaults`) | creates `settings/{hid}` without `personConfig` | None; absence means single payment |
 | `server/scripts/migrate-settings.js` | copies `settings/main` | None; only reports whether `personConfig` exists |
@@ -186,21 +189,21 @@ transactions + bills + payments of the cycle --> buildBudgetView
 }
 ```
 
-Why: the total stays in one place, so parts can never disagree with it; old documents need nothing (D-06); it works whichever way Open Question 3 is answered.
+Why: the total stays in one place, so parts can never disagree with it; old documents need nothing (D-06); it fits D-09 (adjusting a part keeps the total).
 
 Rules for the normalizer:
 - Omit the `secondPay` key entirely when absent or invalid. Never emit `null` or `undefined`: existing `deepEqual` tests compare the empty shape, and Firestore rejects `undefined`.
 - Invalid: day not an integer 1-31, day equal to `salaryDay`, cents not an integer in 0..`INCOME_MAX_CENTS`. Clamp the part to the total.
 - `overrides`: same filtering as `incomeOverrides` (`CYCLE_KEY`, `UNSAFE_KEYS`).
 
-Setters: one for the schedule (first day, second day or off) that throws when both days are equal, and one for the parts (`first`, `second`, `cycleKey | null`) that writes `total = first + second`. `setSalaryDay` must also throw on a collision, otherwise the next normalize silently drops `secondPay`.
+Setters: one for the schedule (first day, second day or off) that throws when both days are equal, and one that adjusts a part (`first` or `second`, `cycleKey | null`) keeping the total, so the other part absorbs the difference (D-09). `setSalaryDay` must also throw on a collision, otherwise the next normalize silently drops `secondPay`.
 
 Odd centavo on the half split: `second = Math.floor(total / 2)`, `first = total - second`.
 
 ### Pattern 2: split of a "só este ciclo" income (discretion, recommended)
 
 1. If `secondPay.overrides[key]` exists, use it (the sheet saved both parts for that cycle).
-2. Else if only the total was overridden (set before enabling two payments, or by an old client), keep the base ratio: `Math.round(override * cents / expectedIncomeCents)`; base 0 means half.
+2. Else if the total of the cycle differs from the base total, split in half: second = `Math.floor(total / 2)` (D-09: a new total goes back to half and half).
 3. Else use `secondPay.cents`.
 
 Always clamp to the total of that cycle; first = total - second.
@@ -228,7 +231,7 @@ Shown only when: two payments configured, cycle is the current one, `income.hasI
 have      = max(first part of this cycle, entries dated up to today, not transfer)
 fixed     = bills of the cycle with (due date < second date) OR already marked paid
 spent     = day-to-day expenses dated before the second date
-available = have - fixed - spent
+available = min(have - fixed - spent, safeCents)   # D-08
 ```
 
 - **What counts as received:** the same "larger of expected and recorded" rule the app already uses for the month (PR-01), applied to the part whose day has arrived. A manual user who never records the salary still gets a number; a part that arrives early is picked up once it shows in the entries; a bank user is not penalized by the sync lag.
@@ -236,7 +239,7 @@ available = have - fixed - spent
 - **Known limit of the max rule:** extra income smaller than the gap is absorbed by the configured part (same behavior as the month today).
 - **Paid bills due after the next payment:** subtract them; the money is gone. This extends D-05's "vencem antes" by one obvious case.
 - **Due on the pay day itself:** not subtracted ("antes do próximo pagamento").
-- **Consistency invariant:** with the window stretched to the whole cycle the formula equals `safeCents` (ignoring future-dated entries). Use it as a test.
+- **Consistency invariant:** the value shown is never above `safeCents` (D-08). Before that minimum, a window stretched to the whole cycle equals `safeCents` (ignoring future-dated entries).
 - **Inherited, do not fix here:** a fixed bill paid through the bank is counted twice (PR-02, `budget.js` header); Porquinho deposits are not expenses; card purchases count on purchase date, before the invoice is paid; nothing is carried over from the previous cycle. So the number is not the bank balance, and the copy must not say "saldo".
 
 **After the second payment (discretion):** hide the line. It would repeat "Pode gastar".
@@ -254,7 +257,7 @@ available = have - fixed - spent
 - Turning the option off removes `secondPay`; the total and first day remain.
 - Keep the existing strings and call order asserted by `test/static/phase3-settings-cycle.test.js` ("Dia em que recebo o salário", "Salvar dia do salário", `setExpectedIncome(config` before `updatePersonConfig(person, (cur)`).
 - `DayPicker` can be reused; its group label is fixed ("Dia do mês"), the sheet title distinguishes first from second.
-- UI hint is "yes" and `ui_phase` is on in config: expect a UI-SPEC step.
+- No UI-SPEC by owner choice: the owner approves a sketch at the first checkpoint of 09-01.
 
 ### Anti-Patterns to Avoid
 
@@ -282,13 +285,13 @@ available = have - fixed - spent
 4. **Future-dated rows.** Card installments or manual entries dated ahead: entries count up to today; expenses up to the day before the second pay.
 5. **Early or late payment.** No business-day or holiday logic exists. Paid early on the second: covered once the entry appears. Paid late: still counted from the configured day. **First** payment early (day before the cycle) lands in the previous cycle and inflates its effective income; this already happens to single payers.
 6. **Reading the number as the bank balance.** See inherited limits under Pattern 4.
-7. **Larger than the month.** See Open Question 2.
+7. **Larger than the month.** Resolved by D-08: take the smaller value.
 
 ## Code Example
 
 ```js
 // shared/core/budget.js (sketch; names are suggestions)
-export function nextPayView({ now, cycle, parts, secondDate, transactions, bills, tz = DEFAULT_TZ }) {
+export function nextPayView({ now, cycle, parts, secondDate, transactions, bills, safeCents, tz = DEFAULT_TZ }) {
   if (!parts || !secondDate || isCycleOver(cycle, now)) return null
   const today = dateKey(zonedParts(now, tz))
   const next = dateKey(secondDate)
@@ -307,7 +310,8 @@ export function nextPayView({ now, cycle, parts, secondDate, transactions, bills
   for (const item of bills.items) {
     if (item.paid || dateKey(item.occurrence) < next) fixed += item.costCents
   }
-  return { date: secondDate, availableCents: Math.max(parts.firstCents, received) - fixed - spent }
+  const raw = Math.max(parts.firstCents, received) - fixed - spent
+  return { date: secondDate, availableCents: Math.min(raw, safeCents) } // D-08
 }
 ```
 
@@ -322,18 +326,20 @@ Not a rename or migration phase. Additive optional field only: no data migration
 | # | Claim | Section | Risk if Wrong |
 |---|-------|---------|---------------|
 | A1 | Salary-account portability often reaches the app as a self-transfer in review | Pattern 4 | Weakens one argument against bank-only detection; the others stand |
-| A2 | Some employers pay by business day ("5º dia útil") rather than a fixed date | Open Q7 | If the invited person is one, fixed days are approximate |
+| A2 | Some employers pay by business day ("5º dia útil") rather than a fixed date | Open Q7 | Closed: the owner confirmed the person to be invited is paid on fixed days |
 | A3 | The AI could phrase `diasRestantes` as "até o salário" | Consumer Map | Possibly no effect |
 
-## Open Questions (for the owner, not decided here)
+## Open Questions (RESOLVED)
 
-1. **When does a part count as received?** Recommended: from its agreed day, even if the bank has not shown it yet (and earlier if the entry already shows). Alternative: only when an entry appears, which gives zero or negative numbers to manual users and during sync lag. D-05 says "só o dinheiro já recebido", so confirm the reading.
-2. **"Até dia X" larger than "Pode gastar no mês".** Example: parts 4.000 + 1.000, a 2.000 bill due after the second payment: month 3.000, until day X 4.000. Same issue when the month is negative and the partial is positive. Options: (a) literal D-05; (b) show the smaller of the two, with a short caption; (c) literal plus a warning. Recommended: (b). Until answered the planner has only (a) as locked behavior.
-3. **Adjusting a part.** Does the total change (parts are independent) or does the other part absorb the difference? And when the total changes later, do the parts go back to half and half or keep the proportion? Recommended: total fixed while adjusting (the other absorbs); a new total splits in half again, showing both before saving. The data format works for any answer.
-4. **Which day is the "first"?** With 20 and 5, does the month start on 5 (smaller) or on the one the person marks as first? Recommended: the person chooses, field "1º pagamento (começa o mês)"; any second day, including a smaller one.
-5. **OINC and AI.** Leave as is, or stop the eight "pro salário / até o salário" lines for two-payers (needs a condition in the phrase selection; new lines would need your vote)? Recommended default for this phase: no change, record as follow-up.
-6. **Monthly-only elsewhere.** Confirm that per day, rhythm, arc, launch preview and Casal stay monthly. Note that "R$ por dia" is month-based and can exceed what the first part supports. Recommended: keep, change nothing.
-7. **Pay date type.** Does the person you want to invite receive on fixed dates (e.g. 5 and 20) or on a business day? Only fixed days are in scope.
+All were answered after this research. The locked text is in `09-CONTEXT.md`.
+
+1. **When does a part count as received?** RESOLVED (D-07): from the agreed day, even if the bank has not shown the entry yet.
+2. **"Até dia X" larger than "Pode gastar no mês".** RESOLVED (D-08): show the smaller of the two.
+3. **Adjusting a part.** RESOLVED (D-09): the total stays and the other part absorbs the difference; typing a new total goes back to half and half.
+4. **Which day is the "first"?** RESOLVED (D-10): the person says which payment is the first and the cycle starts on it, including pairs such as 20 and 5.
+5. **OINC and AI.** RESOLVED (D-11): unchanged in this phase; the "salário em duas vezes" wording is noted for later.
+6. **Monthly-only elsewhere.** RESOLVED (D-12): per day, rhythm, arc, launch preview and Casal stay monthly.
+7. **Pay date type.** RESOLVED: fixed days of the month only (`09-CONTEXT.md`: business-day payment is out of scope). The owner confirmed the person to be invited is paid on fixed days.
 
 ## Environment Availability
 
@@ -364,10 +370,10 @@ Baseline this session: core 1350/1350, static 888 passed and 2 skipped, server 6
 |----------|----------|-----------|---------|---------|
 | D-06 | Config without `secondPay` normalizes to the same four keys; view equals today's, `nextPay` null | unit | `node --test shared/core/limits.test.js shared/core/budget.test.js` | files exist, cases new |
 | D-01 | Normalizer accepts valid `secondPay`, drops equal day, bad types, unsafe keys; every setter preserves it | unit | `node --test shared/core/limits.test.js` | cases new |
-| D-02 | Half split with odd centavo; adjusted parts; cycle override and proportional fallback; clamp | unit | same | cases new |
+| D-02 | Half split with odd centavo; adjusted parts; cycle override and half-split fallback (D-09); clamp | unit | same | cases new |
 | D-03 | Cycle and key unchanged by `secondPay`; second date for 5/20, 20/5, 15/30 in February, 31/1, 28/30 (null), year turn | unit | `node --test shared/core/cycle.test.js` | cases new |
 | D-04 | Rows, series, bills totals and `safeCents` identical with and without `secondPay` | unit | `node --test shared/core/budget.test.js` | cases new |
-| D-05 | Worked example; day before / on / after second pay; bill due on pay day; paid later bill; early second part; salary not recorded; future-dated rows; negative; transfer ignored; past cycle null; invariant with `safeCents` | unit | same | cases new |
+| D-05 | Worked example; day before / on / after second pay; bill due on pay day; paid later bill; early second part; salary not recorded; future-dated rows; negative; transfer ignored; past cycle null; never above `safeCents` (D-08) | unit | same | cases new |
 | D-05 | Date boundaries in other time zones | unit | `npm run test:core:tz` | script exists |
 | D-01/D-05 | Editor strings and call order; Home renders the line from `view.nextPay`; no formulas in `src/`; no emoji, no console | static | `node --test test/static/phase9-two-pay.test.js` | Wave 0 |
 | D-01 | Server resolves the shared change with no regression | unit | `npm run test:server` | exists |
@@ -411,6 +417,6 @@ None. No web research: the phase adds no library or external API.
 
 ## Metadata
 
-**Confidence:** Stack HIGH (no new dependency). Architecture HIGH. Pitfalls HIGH for code behavior; product semantics pending the owner.
+**Confidence:** Stack HIGH (no new dependency). Architecture HIGH. Pitfalls HIGH for code behavior; product semantics decided in D-07..D-12.
 **Research date:** 2026-12-01
 **Valid until:** while the files above do not change (about 30 days)

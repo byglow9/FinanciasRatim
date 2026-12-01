@@ -19,7 +19,14 @@ import { useCycleBudget } from '@/hooks/useCycleBudget'
 import { cn } from '@/lib/utils'
 import { isRuleError } from '@/lib/errors'
 import { cycleLabel, formatMoney } from '@shared/core/format.js'
-import { setExpectedIncome, setPaySchedule, setSalaryDay } from '@shared/core/limits.js'
+import {
+  incomePartsForCycle,
+  setExpectedIncome,
+  setPayPart,
+  setPaySchedule,
+  setSalaryDay,
+} from '@shared/core/limits.js'
+import type { PersonConfig } from '@/types'
 
 const READ_ONLY_HINT = 'Volte ao seu perfil para editar'
 const SAVE_FAILED = 'Não foi possível salvar. Confira a conexão e tente de novo.'
@@ -30,9 +37,14 @@ const CORE_ERRORS: Record<string, string> = {
   'Renda invalida': 'Renda inválida. Use até R$ 999.999,99.',
   'Ciclo invalido': 'Ciclo inválido. Feche e abra a renda de novo.',
   'Dias de pagamento iguais': 'Escolha dois dias diferentes.',
+  'Parte invalida': 'A parte não pode passar do total.',
+  'Sem segundo pagamento': 'O segundo pagamento está desligado. Feche e abra de novo.',
 }
 
 type IncomeScope = 'todos' | 'ciclo'
+
+// O que a folha da renda edita: o total do mês ou um dos dois pagamentos.
+type IncomeTarget = 'total' | 'first' | 'second'
 
 interface ScopeOptionsProps {
   value: IncomeScope
@@ -92,6 +104,19 @@ function coreMessage(err: unknown): string {
   return CORE_ERRORS[message] ?? 'Valor inválido. Confira e tente de novo.'
 }
 
+/** Como ficam as partes se salvar: aplica o setter do núcleo sobre o snapshot, no mesmo escopo. */
+function previewParts(snapshot: PersonConfig, target: IncomeTarget, cents: number, scopeKey: string | null) {
+  try {
+    const next =
+      target === 'total'
+        ? setExpectedIncome(snapshot, cents, scopeKey)
+        : setPayPart(snapshot, target, cents, scopeKey)
+    return { parts: incomePartsForCycle(next, scopeKey), error: null }
+  } catch (err) {
+    return { parts: null, error: coreMessage(err) }
+  }
+}
+
 /**
  * Cartão "Ciclo e renda" (UI-SPEC S5, cartão 1): dia em que a pessoa do perfil visto recebe.
  * Toda gravação passa pelo núcleo (setSalaryDay) e por updatePersonConfig; ao trocar o dia, os
@@ -112,6 +137,7 @@ export function CycleIncomeCard() {
   const viewedCycle = cycleFor(person)
 
   const [incomeOpen, setIncomeOpen] = useState(false)
+  const [target, setTarget] = useState<IncomeTarget>('total')
   const [incomeCents, setIncomeCents] = useState(config.expectedIncomeCents)
   const [scope, setScope] = useState<IncomeScope>('todos')
   const [incomeError, setIncomeError] = useState<string | null>(null)
@@ -200,9 +226,14 @@ export function CycleIncomeCard() {
     show('Salvo')
   }
 
-  const openIncome = () => {
+  // Partes da renda base, só para quem recebe em duas vezes e já informou o total.
+  const baseParts = config.expectedIncomeCents > 0 ? incomePartsForCycle(config, null) : null
+
+  const openIncome = (next: IncomeTarget = 'total') => {
     if (locked) return
-    setIncomeCents(config.expectedIncomeCents)
+    setTarget(next)
+    if (next === 'total') setIncomeCents(config.expectedIncomeCents)
+    else setIncomeCents((next === 'first' ? baseParts?.firstCents : baseParts?.secondCents) ?? 0)
     setScope('todos')
     setIncomeError(null)
     setIncomeFailed(false)
@@ -213,7 +244,8 @@ export function CycleIncomeCard() {
     if (locked || incomeSaving) return
     // Pré-validação sobre o snapshot, só para mostrar o erro sob o campo antes de gravar.
     try {
-      setExpectedIncome(config, incomeCents, scope === 'ciclo' ? viewedCycle.key : null)
+      if (target === 'total') setExpectedIncome(config, incomeCents, scope === 'ciclo' ? viewedCycle.key : null)
+      else setPayPart(config, target, incomeCents, scope === 'ciclo' ? viewedCycle.key : null)
     } catch (err) {
       setIncomeError(coreMessage(err))
       return
@@ -223,7 +255,11 @@ export function CycleIncomeCard() {
     setIncomeFailed(false)
     try {
       const scopeKey = scope === 'ciclo' ? viewedCycle.key : null
-      await updatePersonConfig(person, (cur) => setExpectedIncome(cur, incomeCents, scopeKey))
+      if (target === 'total') {
+        await updatePersonConfig(person, (cur) => setExpectedIncome(cur, incomeCents, scopeKey))
+      } else {
+        await updatePersonConfig(person, (cur) => setPayPart(cur, target, incomeCents, scopeKey))
+      }
     } catch (err) {
       setIncomeSaving(false)
       if (isRuleError(err)) setIncomeError(coreMessage(err))
@@ -262,6 +298,13 @@ export function CycleIncomeCard() {
   }
 
   const incomeLabel = `Renda esperada de ${personName}`
+  const targetDay = target === 'first' ? config.salaryDay : config.secondPay?.day
+  const preview =
+    incomeOpen && config.secondPay
+      ? previewParts(config, target, incomeCents, scope === 'ciclo' ? viewedCycle.key : null)
+      : null
+  // O total mostra o erro só ao salvar; a parte avisa assim que passa do total.
+  const shownError = incomeError ?? (target === 'total' ? null : (preview?.error ?? null))
 
   return (
     <SettingsCard id="ciclo" icon={Wallet} title="Ciclo e renda" subtitle="Quando você recebe e quanto">
@@ -305,19 +348,57 @@ export function CycleIncomeCard() {
       <FieldRow
         label={incomeLabel}
         value={config.expectedIncomeCents > 0 ? formatMoney(config.expectedIncomeCents) : 'Definir'}
-        onClick={openIncome}
+        onClick={() => openIncome()}
         disabled={locked}
         hint={locked ? READ_ONLY_HINT : undefined}
       />
+      {baseParts && config.secondPay ? (
+        <>
+          <FieldRow
+            label={`1º pagamento, dia ${config.salaryDay}`}
+            value={formatMoney(baseParts.firstCents)}
+            onClick={() => openIncome('first')}
+            disabled={locked}
+            hint={locked ? READ_ONLY_HINT : undefined}
+          />
+          <FieldRow
+            label={`2º pagamento, dia ${config.secondPay.day}`}
+            value={formatMoney(baseParts.secondCents)}
+            onClick={() => openIncome('second')}
+            disabled={locked}
+            hint={locked ? READ_ONLY_HINT : undefined}
+          />
+        </>
+      ) : null}
 
-      <Sheet open={incomeOpen} onClose={() => setIncomeOpen(false)} title={incomeLabel}>
+      <Sheet
+        open={incomeOpen}
+        onClose={() => setIncomeOpen(false)}
+        title={target === 'total' ? incomeLabel : `Quanto entra no dia ${targetDay ?? ''}`}
+      >
         <div className="mt-4 text-center">
           <MoneyValue cents={incomeCents} />
         </div>
-        {view ? (
+        {target === 'total' && view ? (
           <p className="mt-1 text-center text-xs font-normal text-muted-foreground">
             Já entrou neste ciclo: {formatMoney(view.income.receivedCents)}
           </p>
+        ) : null}
+        {preview?.parts ? (
+          <div aria-live="polite" className="mt-1 text-center text-xs font-normal text-muted-foreground">
+            {target === 'total' ? (
+              <>
+                <p>
+                  {`Dia ${config.salaryDay}: ${formatMoney(preview.parts.firstCents)}. Dia ${config.secondPay?.day}: ${formatMoney(preview.parts.secondCents)}.`}
+                </p>
+                <p>Um total novo volta a dividir ao meio.</p>
+              </>
+            ) : (
+              <p>
+                {`O outro pagamento fica com ${formatMoney(target === 'first' ? preview.parts.secondCents : preview.parts.firstCents)}. O total continua ${formatMoney(preview.parts.totalCents)}.`}
+              </p>
+            )}
+          </div>
         ) : null}
         <IncomeScopeRadios value={scope} onChange={setScope} cycleText={cycleLabel(viewedCycle)} />
         <MoneyKeypad
@@ -328,9 +409,9 @@ export function CycleIncomeCard() {
           }}
           enableHardwareKeys={incomeOpen}
         />
-        {incomeError ? (
+        {shownError ? (
           <p role="alert" className="mt-3 text-xs font-normal text-danger-ink">
-            {incomeError}
+            {shownError}
           </p>
         ) : null}
         {incomeFailed ? (
@@ -346,7 +427,7 @@ export function CycleIncomeCard() {
           disabled={incomeSaving}
           aria-busy={incomeSaving}
         >
-          Salvar renda esperada
+          {target === 'total' ? 'Salvar renda esperada' : 'Salvar pagamento'}
         </Button>
       </Sheet>
 

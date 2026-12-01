@@ -338,6 +338,31 @@ export function setExpectedIncome(config, cents, cycleKey = null) {
 }
 
 /**
+ * Ajusta uma das partes (D-02, D-09): o total do escopo nao muda e a outra parte
+ * compensa. Grava sempre a 2a parte, na base ou so no ciclo. Imutavel.
+ * @param {unknown} config
+ * @param {'first' | 'second'} which pagamento ajustado
+ * @param {number} cents centavos inteiros de 0 ate o total do escopo
+ * @param {string | null} [cycleKey] YYYY-MM da sobreposicao; null ou ausente altera a base
+ * @returns {PersonConfig}
+ */
+export function setPayPart(config, which, cents, cycleKey = null) {
+  const base = normalizePersonConfig(config)
+  const scope = cycleKey ?? null
+  if (scope !== null && !isCycleKey(scope)) throw new Error('Ciclo invalido')
+  const { secondPay } = base
+  const current = incomePartsForCycle(base, scope)
+  if (!secondPay || !current) throw new Error('Sem segundo pagamento')
+  if ((which !== 'first' && which !== 'second') || !isIncomeCents(cents) || cents > current.totalCents) {
+    throw new Error('Parte invalida')
+  }
+  const secondCents = which === 'second' ? cents : current.totalCents - cents
+  if (scope === null) return { ...base, secondPay: { ...secondPay, cents: secondCents } }
+  const overrides = { ...secondPay.overrides, [scope]: secondCents }
+  return { ...base, secondPay: { ...secondPay, overrides } }
+}
+
+/**
  * Limite de uma categoria a partir de um ciclo. Imutavel.
  * @param {unknown} config
  * @param {string} categoryId

@@ -19,6 +19,7 @@ O Coinc é uma evolução de um app que já funciona (lançamentos, fixas, metas
 - [ ] **Phase 6: Cartão de crédito** - Cartão como conta própria, com fatura, parcelas e limite, depois de um teste real do que o MeuPluggy entrega
 - [x] **Phase 7: Push e Vintém com IA** - Avisos reais no celular e comentários do Vintém gerados por IA gratuita, com frases prontas de reserva (fechada pelo dono 2026-11-27, UAT detalhado em aberto)
 - [ ] **Phase 8: Visão do casal e multiusuário** - Aba Casal somente leitura e o amigo usando o app com dados separados
+- [ ] **Phase 9: Recebimento em duas partes** - Quem recebe em dois dias no mês sabe quanto já tem até o próximo pagamento
 
 ## Phase Details
 
@@ -623,6 +624,26 @@ Plans:
 
 - [ ] 08-14-PLAN.md — Gate de publicação em ordem (variáveis, servidor, hospedagem, migração, regras, Auth, convites) e conferência com conta descartável e com o amigo
 
+### Phase 9: Recebimento em duas partes
+
+**Goal:** Quem recebe em dois dias no mês informa as duas partes e vê quanto pode gastar no ciclo e quanto já tem disponível até o próximo pagamento
+**Mode:** mvp
+**Depends on:** Phase 8
+**Requirements**: TBD
+**Success Criteria** (what must be TRUE):
+
+  1. Em Configurações, "Salário e ciclo", a pessoa escolhe receber em duas vezes, com dois dias; o total é dividido meio a meio e cada parte pode ser ajustada
+  2. O ciclo continua um por mês, começando no primeiro pagamento; limites, relatórios e histórico não mudam
+  3. Além do "Pode gastar" do ciclo, a pessoa vê quanto tem até o dia do próximo pagamento
+  4. Quem recebe uma vez só continua exatamente como hoje
+
+**UI hint**: yes
+**Plans:** 0 plans
+
+Plans:
+
+- [ ] TBD (run /gsd-plan-phase 9 to break down)
+
 ## Progress
 
 **Execution Order:** fases executam em ordem numérica (2 -> 2.1 -> 2.2 -> 3 ...).
@@ -637,3 +658,4 @@ Plans:
 | 6. Cartão de crédito | 18/20 | In Progress|  |
 | 7. Push e Vintém com IA | 19/19 | Complete (UAT em aberto) | 2026-11-27 |
 | 8. Visão do casal e multiusuário | 13/14 | In Progress|  |
+| 9. Recebimento em duas partes | 0/0 | Not started |  |

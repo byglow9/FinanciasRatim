@@ -308,6 +308,7 @@ None yet.
 
 - Phase 03.1 inserted after Phase 3: Redesign das abas no estilo da Home (UX mobile)
 - Phase 07.1 inserted after Phase 7: Falas do OINC com qualidade: prompt enxuto, fato escolhido pelo codigo, comparacao cega de modelos, acervo aprovado e anti-repeticao (URGENT)
+- Phase 9 added: Recebimento em duas partes
 
 ## Deferred Items
 

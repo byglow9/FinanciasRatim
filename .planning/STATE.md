@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 09
 current_phase_name: recebimento-em-duas-partes
-status: executing
-stopped_at: Completed 09-01-PLAN.md
-last_updated: "2026-12-01T14:44:15.382Z"
+status: verifying
+stopped_at: Completed 09-02-PLAN.md
+last_updated: "2026-12-01T14:58:29.350Z"
 last_activity: 2026-12-01
 last_activity_desc: Phase 09 execution started
-state_head: 787c9b8f2254236c0101baad3c71a812f198fc9e
+state_head: 01413d82fde3a273fad4c41fd021ea93333aa27e
 progress:
   total_phases: 11
   completed_phases: 2
   total_plans: 181
-  completed_plans: 178
+  completed_plans: 179
   percent: 18
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-11-17)
 
 Phase: 09 (recebimento-em-duas-partes) — EXECUTING
 Plan: 2 of 2
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-01 — Phase 09 execution started
 Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .planning/phases/07.1-falas-do-oinc-com-qualidade/.continue-here.md
 
@@ -171,6 +171,7 @@ Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .pl
 | Phase 08 P12 | 2 sessoes | 4 tasks | 5 files |
 | Phase 08 P13 | 5min | 3 tasks | 4 files |
 | Phase 09 P01 | 9min | 3 tasks | 11 files |
+| Phase 09 P02 | 12min | 3 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -284,6 +285,8 @@ Recent decisions affecting current work:
 - [Phase 09]: 09-01: salaryDay segue como 1o pagamento e expectedIncomeCents como total; so a 2a parte e gravada em personConfig.secondPay
 - [Phase 09]: 09-01: dono aprovou o desenho sem mudancas; a linha Ate dia X mostra o pior dos dois, some no 2o pagamento e desligar apaga sem confirmar
 - [Phase 09]: 09-01: nao publicar antes do 09-02; aparelho com versao antiga regrava o no da pessoa e apaga o 2o pagamento
+- [Phase 09]: Trocar os dois dias de pagamento leva o valor junto, na base e por ciclo
+- [Phase 09]: Mudar so o 2o dia nao regrava avisos nem chama bumpData: o ciclo nao muda
 
 ### Pending Todos
 
@@ -324,8 +327,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-01T14:44:15.221Z
-Stopped at: Completed 09-01-PLAN.md
+Last session: 2026-12-01T14:58:29.162Z
+Stopped at: Completed 09-02-PLAN.md
 Resume file: None
 
 ## Pendências humanas abertas (24/11/2026)

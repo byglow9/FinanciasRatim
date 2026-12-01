@@ -43,3 +43,21 @@ test('a folha nova segue a escala, o toque e nao usa console', () => {
   assert.deepEqual(touchProblems([SHEET]), [])
   assert.doesNotMatch(code(SHEET), /console\./, 'renda e dias nunca vao a log (T-09-05)')
 })
+
+test('o cartao mostra as duas partes e grava a parte por setPayPart na forma de atualizador', () => {
+  assertIncludes(CARD, [
+    '1º pagamento, dia ',
+    '2º pagamento, dia ',
+    'Quanto entra no dia ',
+    'Salvar pagamento',
+    'O outro pagamento fica com ',
+    'O total continua ',
+    'Um total novo volta a dividir ao meio.',
+    'A parte não pode passar do total.',
+    "'Sem segundo pagamento'",
+    'incomePartsForCycle(',
+  ])
+  const src = code(CARD)
+  assert.match(src, /updatePersonConfig\(person, \(cur\) => setPayPart\(cur, target, incomeCents, scopeKey\)\)/)
+  assert.doesNotMatch(src, /secondPay\??\.cents/, 'as partes so vem de incomePartsForCycle')
+})

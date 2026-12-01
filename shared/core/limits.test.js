@@ -13,6 +13,7 @@ import {
   setCategoryLimit,
   setPaySchedule,
   incomePartsForCycle,
+  setPayPart,
 } from './limits.js'
 
 const HIST = [
@@ -446,4 +447,63 @@ test('incomePartsForCycle: a parte do ciclo nunca passa do total do ciclo', () =
     secondPay: { day: 20, cents: 200000, overrides: { '2026-12': 90000 } },
   })
   assert.deepEqual(parts(cfg, '2026-12'), [0, 50000])
+})
+
+// Base ligada meio a meio: 5000 no total, 2500 em cada dia.
+const halves = () => setPaySchedule({ salaryDay: 5, expectedIncomeCents: 500000 }, 5, 20)
+
+test('setPayPart: ajustar uma parte compensa na outra e mantem o total (D-02, D-09)', () => {
+  const first = setPayPart(halves(), 'first', 300000)
+  assert.deepEqual(parts(first), [300000, 200000])
+  assert.equal(first.expectedIncomeCents, 500000)
+  assert.deepEqual(first.secondPay, { day: 20, cents: 200000, overrides: {} })
+  const second = setPayPart(halves(), 'second', 100000)
+  assert.deepEqual(parts(second), [400000, 100000])
+  assert.equal(second.expectedIncomeCents, 500000)
+})
+
+test('setPayPart: zero e o total sao aceitos; fora da faixa e lado errado lancam erro', () => {
+  for (const which of ['first', 'second']) {
+    for (const cents of [0, 500000]) {
+      const [a, b] = parts(setPayPart(halves(), which, cents))
+      assert.equal(a + b, 500000, `${which} ${cents}`)
+      assert.equal(which === 'first' ? a : b, cents, `${which} ${cents}`)
+    }
+    for (const bad of [500001, -1, 1.5, '100', undefined]) {
+      assert.throws(() => setPayPart(halves(), which, bad), /Parte invalida/, `${which} ${bad}`)
+    }
+  }
+  assert.throws(() => setPayPart(halves(), 'third', 100), /Parte invalida/)
+  assert.throws(() => setPayPart({ salaryDay: 5, expectedIncomeCents: 500000 }, 'first', 100), /Sem segundo pagamento/)
+  assert.throws(() => setPayPart(halves(), 'first', 100, '2026-13'), /Ciclo invalido/)
+})
+
+test('setPayPart com ciclo: so aquele ciclo muda e o teto e o total dele', () => {
+  const only = setPayPart(halves(), 'first', 300000, '2026-12')
+  assert.deepEqual(only.incomeOverrides, {})
+  assert.equal(only.secondPay.cents, 250000)
+  assert.deepEqual(only.secondPay.overrides, { '2026-12': 200000 })
+  assert.deepEqual(parts(only, '2026-12'), [300000, 200000])
+  assert.deepEqual(parts(only), [250000, 250000])
+  assert.deepEqual(parts(only, '2027-01'), [250000, 250000])
+
+  const bigger = setExpectedIncome(halves(), 700000, '2026-12')
+  assert.deepEqual(parts(setPayPart(bigger, 'second', 600000, '2026-12'), '2026-12'), [100000, 600000])
+  assert.throws(() => setPayPart(bigger, 'second', 600000), /Parte invalida/)
+  const smaller = setExpectedIncome(halves(), 100000, '2026-12')
+  assert.throws(() => setPayPart(smaller, 'first', 200000, '2026-12'), /Parte invalida/)
+})
+
+test('setPayPart: depois de ajustar, um total novo volta ao meio a meio (D-09)', () => {
+  const adjustedPart = setPayPart(halves(), 'first', 400000)
+  assert.deepEqual(parts(setExpectedIncome(adjustedPart, 600000)), [300000, 300000])
+  assert.deepEqual(parts(setExpectedIncome(adjustedPart, 500000)), [400000, 100000])
+})
+
+test('setPayPart nao muta a entrada', () => {
+  const cfg = adjusted({ secondPay: { day: 20, cents: 200000, overrides: { '2026-12': 100000 } } })
+  const snapshot = JSON.stringify(cfg)
+  setPayPart(cfg, 'first', 100000)
+  setPayPart(cfg, 'second', 100000, '2026-12')
+  assert.equal(JSON.stringify(cfg), snapshot)
 })

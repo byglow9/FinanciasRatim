@@ -300,6 +300,9 @@ export function incomePartsForCycle(config, cycleKey) {
 
 /**
  * Renda esperada: base (cycleKey null) ou sobreposicao de um ciclo. Imutavel.
+ * Com segundo pagamento (D-09), o total igual ao vigente no escopo mantem a
+ * divisao e um total novo volta ao meio a meio; um total base novo tambem
+ * descarta as partes proprias dos ciclos que nao tem total proprio.
  * @param {unknown} config
  * @param {number} cents centavos inteiros de 0 ate INCOME_MAX_CENTS
  * @param {string | null} [cycleKey] YYYY-MM da sobreposicao; null ou ausente altera a base
@@ -308,9 +311,30 @@ export function incomePartsForCycle(config, cycleKey) {
 export function setExpectedIncome(config, cents, cycleKey = null) {
   if (!isIncomeCents(cents)) throw new Error('Renda invalida')
   const base = normalizePersonConfig(config)
-  if (cycleKey === null || cycleKey === undefined) return { ...base, expectedIncomeCents: cents }
-  if (!isCycleKey(cycleKey)) throw new Error('Ciclo invalido')
-  return { ...base, incomeOverrides: { ...base.incomeOverrides, [cycleKey]: cents } }
+  const scope = cycleKey ?? null
+  if (scope !== null && !isCycleKey(scope)) throw new Error('Ciclo invalido')
+  const next =
+    scope === null
+      ? { ...base, expectedIncomeCents: cents }
+      : { ...base, incomeOverrides: { ...base.incomeOverrides, [scope]: cents } }
+
+  const { secondPay } = base
+  const current = incomePartsForCycle(base, scope)
+  if (!secondPay || !current) return next
+  const sameTotal = cents === current.totalCents
+  const secondCents = sameTotal ? current.secondCents : Math.floor(cents / 2)
+  if (scope !== null) {
+    const overrides = { ...secondPay.overrides, [scope]: secondCents }
+    return { ...next, secondPay: { ...secondPay, overrides } }
+  }
+  const overrides = sameTotal
+    ? secondPay.overrides
+    : Object.fromEntries(
+        Object.entries(secondPay.overrides).filter(([key]) =>
+          Object.prototype.hasOwnProperty.call(base.incomeOverrides, key)
+        )
+      )
+  return { ...next, secondPay: { ...secondPay, cents: secondCents, overrides } }
 }
 
 /**

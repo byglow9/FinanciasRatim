@@ -507,3 +507,47 @@ test('setPayPart nao muta a entrada', () => {
   setPayPart(cfg, 'second', 100000, '2026-12')
   assert.equal(JSON.stringify(cfg), snapshot)
 })
+
+test('setPaySchedule: trocar os dias mantem o valor de cada dia, na base e por ciclo (D-10)', () => {
+  const before = adjusted({
+    incomeOverrides: { '2026-12': 700000, '2027-02': 100001 },
+    secondPay: { day: 20, cents: 200000, overrides: { '2026-12': 100000, '2027-01': 150000 } },
+  })
+  const snapshot = JSON.stringify(before)
+  const after = setPaySchedule(before, 20, 5)
+  assert.equal(after.salaryDay, 20)
+  assert.equal(after.secondPay.day, 5)
+  assert.equal(after.expectedIncomeCents, 500000)
+  assert.deepEqual(after.incomeOverrides, before.incomeOverrides)
+  // dia 5 tinha 3000 (agora 2o) e dia 20 tinha 2000 (agora 1o)
+  assert.deepEqual(parts(after), [200000, 300000])
+  for (const key of ['2026-12', '2027-01', '2027-02', '2027-03']) {
+    const [first, second] = parts(before, key)
+    assert.deepEqual(parts(after, key), [second, first], key)
+  }
+  // a mesma transacao repetida sobre o documento ja trocado nao destroca
+  assert.deepEqual(setPaySchedule(after, 20, 5), after)
+  assert.equal(JSON.stringify(before), snapshot)
+})
+
+test('setPaySchedule: trocar os dias nao fixa parte em ciclo que segue a base', () => {
+  const after = setPaySchedule(adjusted({ incomeOverrides: { '2026-12': 500000, '2027-01': 600000 } }), 20, 5)
+  assert.deepEqual(after.secondPay.overrides, {})
+  assert.deepEqual(parts(after, '2026-12'), [200000, 300000])
+})
+
+test('setPaySchedule: mudar so um dos dias mantem a parte e os ciclos como estao', () => {
+  const secondPay = { day: 20, cents: 200000, overrides: { '2026-12': 100000 } }
+  const cfg = adjusted({ secondPay })
+  assert.deepEqual(setPaySchedule(cfg, 10, 20).secondPay, secondPay)
+  assert.deepEqual(setPaySchedule(cfg, 5, 25).secondPay, { ...secondPay, day: 25 })
+  assert.deepEqual(setPaySchedule(cfg, 20, 25).secondPay, { ...secondPay, day: 25 })
+  assert.deepEqual(setPaySchedule(cfg, 10, 5).secondPay, { ...secondPay, day: 5 })
+})
+
+test('setPaySchedule: 1o dia 20 e 2o dia 5 e aceito e sobrevive ao normalizador (D-10)', () => {
+  const cfg = setPaySchedule({ salaryDay: 5, expectedIncomeCents: 500000 }, 20, 5)
+  assert.equal(cfg.salaryDay, 20)
+  assert.deepEqual(cfg.secondPay, { day: 5, cents: 250000, overrides: {} })
+  assert.deepEqual(normalizePersonConfig(cfg), cfg)
+})

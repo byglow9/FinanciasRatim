@@ -17,7 +17,7 @@ import {
   buildBudgetView,
 } from './budget.js'
 import { cycleOf } from './cycle.js'
-import { normalizePersonConfig, setCategoryLimit } from './limits.js'
+import { normalizePersonConfig, setCategoryLimit, setPaySchedule } from './limits.js'
 
 const CYCLE_NOV = cycleOf(new Date('2026-11-17T15:00:00Z'), 1)
 const DEFS = [
@@ -710,4 +710,71 @@ test('cartao: compra lancada a mao (D-12) conta como a importada', () => {
   assert.equal(manual.source, undefined)
   assert.equal(cardView([manual]).spend.totalCents, 9000)
   assert.equal(cardView([manual]).safeCents, cardView([imported]).safeCents)
+})
+
+// ---------------------------------------------------------------- Fase 9: recebimento em duas partes
+// Exemplo do plano: dias 5 e 20, renda 5000, aluguel 1500 no dia 10, internet 100 no dia 25 (nao paga)
+// e gasto de 400 no dia 7. Datas ao meio-dia de Sao Paulo.
+const noon = (day) => new Date(`${day}T15:00:00Z`)
+const TWO_PAY = setPaySchedule({ salaryDay: 5, expectedIncomeCents: 500000 }, 5, 20)
+const TWO_PAY_BILLS = [
+  { id: 'aluguel', name: 'Aluguel', dueDay: 10, amountCents: 150000 },
+  { id: 'internet', name: 'Internet', dueDay: 25, amountCents: 10000 },
+]
+const spentOn = (day, amount, extra = {}) => ({ type: 'saida', amount, date: noon(day), categoryId: 'lazer', ...extra })
+const twoPayView = ({
+  today = '2026-12-10',
+  now = noon(today),
+  config = TWO_PAY,
+  transactions = [spentOn('2026-12-07', 400)],
+  bills = TWO_PAY_BILLS,
+  payments = [],
+} = {}) =>
+  buildBudgetView({
+    now,
+    cycle: cycleOf(now, normalizePersonConfig(config).salaryDay),
+    config,
+    transactions,
+    bills,
+    payments,
+    categoryDefs: DEFS,
+  })
+
+test('duas partes: ponta a ponta, do setter ao armazenamento e a view', () => {
+  const stored = JSON.parse(JSON.stringify(setPaySchedule({ salaryDay: 5, expectedIncomeCents: 500000 }, 5, 20)))
+  const v = twoPayView({ config: normalizePersonConfig(stored) })
+  assert.equal(v.twoPay, true)
+  assert.deepEqual(v.nextPay.date, { year: 2026, month: 12, day: 20 })
+  assert.equal(v.nextPay.availableCents, 60000)
+})
+
+test('duas partes: exemplo do plano (D-05, D-07)', () => {
+  const v = twoPayView()
+  assert.equal(v.safeCents, 300000)
+  assert.equal(v.nextPay.availableCents, 60000)
+})
+
+test('duas partes: nunca maior que o Pode gastar do mes (D-08)', () => {
+  const v = twoPayView({
+    config: { ...TWO_PAY, secondPay: { day: 20, cents: 100000, overrides: {} } },
+    bills: [{ id: 'obra', name: 'Obra', dueDay: 25, amountCents: 200000 }],
+    transactions: [],
+  })
+  assert.equal(v.safeCents, 300000)
+  assert.equal(v.nextPay.availableCents, 300000)
+})
+
+test('duas partes: no dia do 2o pagamento a linha some; na vespera ainda aparece', () => {
+  assert.notEqual(twoPayView({ today: '2026-12-19' }).nextPay, null)
+  // 23:59 do dia 19 em Sao Paulo ja e dia 20 em UTC
+  assert.notEqual(twoPayView({ now: new Date('2026-12-20T02:59:00Z') }).nextPay, null)
+  assert.equal(twoPayView({ today: '2026-12-20' }).nextPay, null)
+  assert.equal(twoPayView({ today: '2026-12-21' }).nextPay, null)
+})
+
+test('sem 2o pagamento: twoPay falso e nextPay nulo (D-06)', () => {
+  const v = twoPayView({ config: { salaryDay: 5, expectedIncomeCents: 500000 } })
+  assert.equal(v.twoPay, false)
+  assert.equal(v.nextPay, null)
+  assert.equal(v.safeCents, 300000)
 })

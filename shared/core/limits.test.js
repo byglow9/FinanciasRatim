@@ -11,6 +11,8 @@ import {
   setSalaryDay,
   setExpectedIncome,
   setCategoryLimit,
+  setPaySchedule,
+  incomePartsForCycle,
 } from './limits.js'
 
 const HIST = [
@@ -268,4 +270,47 @@ test('setCategoryLimit recusa categoria, ciclo e limite invalidos', () => {
   assert.throws(() => setCategoryLimit(cfg, '__proto__', '2026-11', 100), /Categoria invalida/)
   assert.throws(() => setCategoryLimit(cfg, 'alim', 'x', 100), /Ciclo invalido/)
   assert.throws(() => setCategoryLimit(cfg, 'alim', '2026-11', 0), /Limite invalido/)
+})
+
+const TWO_PAY_BASE = { salaryDay: 5, expectedIncomeCents: 500000 }
+
+test('setPaySchedule: liga o 2o pagamento com o total meio a meio (D-01, D-02)', () => {
+  const cfg = setPaySchedule(TWO_PAY_BASE, 5, 20)
+  assert.equal(cfg.salaryDay, 5)
+  assert.equal(cfg.expectedIncomeCents, 500000)
+  assert.deepEqual(cfg.secondPay, { day: 20, cents: 250000, overrides: {} })
+  assert.deepEqual(incomePartsForCycle(cfg, null), { totalCents: 500000, firstCents: 250000, secondCents: 250000 })
+})
+
+test('setPaySchedule: renda impar deixa o centavo a mais na 1a parte', () => {
+  const cfg = setPaySchedule({ salaryDay: 5, expectedIncomeCents: 500001 }, 5, 20)
+  assert.equal(cfg.secondPay.cents, 250000)
+  assert.equal(incomePartsForCycle(cfg, null).firstCents, 250001)
+})
+
+test('setPaySchedule: desligar remove a chave e mantem total e 1o dia', () => {
+  const on = setPaySchedule(TWO_PAY_BASE, 5, 20)
+  const off = setPaySchedule(on, 5, null)
+  assert.equal(Object.prototype.hasOwnProperty.call(off, 'secondPay'), false)
+  assert.equal(off.salaryDay, 5)
+  assert.equal(off.expectedIncomeCents, 500000)
+  assert.equal(incomePartsForCycle(off, null), null)
+})
+
+test('setPaySchedule: dias iguais ou invalidos lancam erro; setSalaryDay recusa a colisao', () => {
+  assert.throws(() => setPaySchedule(TWO_PAY_BASE, 5, 5), /Dias de pagamento iguais/)
+  for (const bad of [0, 32, 1.5, '20', undefined]) {
+    assert.throws(() => setPaySchedule(TWO_PAY_BASE, 5, bad), /Dia do salario invalido/, String(bad))
+    assert.throws(() => setPaySchedule(TWO_PAY_BASE, bad, 20), /Dia do salario invalido/, String(bad))
+  }
+  assert.throws(() => setSalaryDay(setPaySchedule(TWO_PAY_BASE, 5, 20), 20), /Dias de pagamento iguais/)
+})
+
+test('sem 2o pagamento a configuracao normalizada continua com as quatro chaves (D-06)', () => {
+  assert.deepEqual(Object.keys(normalizePersonConfig(TWO_PAY_BASE)), [
+    'salaryDay',
+    'expectedIncomeCents',
+    'incomeOverrides',
+    'limits',
+  ])
 })

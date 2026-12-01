@@ -14,6 +14,7 @@ import {
   isInCycle,
   addDaysToParts,
   cycleGrid,
+  secondPayDate,
 } from './cycle.js'
 
 const at = (iso) => new Date(iso)
@@ -319,4 +320,9 @@ test('cycleGrid pode ter 6 semanas', () => {
   // ago/2026 comeca num sabado e tem 31 dias: 6 semanas dom-sab
   const grid = cycleGrid(cycleOf(at('2026-08-15T15:00:00Z'), 1))
   assert.equal(grid.length, 6)
+})
+
+test('secondPayDate: 1o dia 5 e 2o dia 20 cai no dia 20 do mes de inicio do ciclo', () => {
+  const c = cycleOf(at('2026-12-10T15:00:00Z'), 5)
+  assert.deepEqual(secondPayDate(c, 20), { year: 2026, month: 12, day: 20 })
 })

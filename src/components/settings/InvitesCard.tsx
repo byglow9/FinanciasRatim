@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { format } from 'date-fns'
 import { ptBR } from 'date-fns/locale'
 import { Copy, Heart, Mail, Share2, UserPlus, X } from 'lucide-react'
@@ -7,15 +7,8 @@ import { Button } from '@/components/ui/button'
 import { Notice } from '@/components/ui/notice'
 import { Sheet } from '@/components/ui/sheet'
 import { SettingsCard } from '@/components/settings/SettingsCard'
-import { ApiError } from '@/lib/api'
-import {
-  cancelInvite,
-  createInvite,
-  listInvites,
-  type CreatedInvite,
-  type InviteKind,
-  type InviteList,
-} from '@/services/invite.service'
+import { hasInviteContent, type InviteListState } from '@/hooks/useInviteList'
+import { cancelInvite, createInvite, type CreatedInvite, type InviteKind } from '@/services/invite.service'
 import { cn } from '@/lib/utils'
 
 // Mensagens fixas em portugues: o corpo de erro do servidor nunca vai para a tela.
@@ -32,8 +25,6 @@ const KIND_LABEL: Record<InviteKind, string> = {
   grupo: 'Convite para um grupo novo',
   parceiro: 'Convite para o seu par',
 }
-
-type Load = { status: 'loading' } | { status: 'hidden' } | { status: 'error' } | { status: 'ready'; data: InviteList }
 
 function InviteRow({
   icon: Icon,
@@ -64,38 +55,12 @@ function InviteRow({
  * em casal gera o link do par. O link aparece uma unica vez, numa folha, e o token so existe em estado
  * de memoria enquanto ela esta aberta: ao fechar some. A lista de pendentes nunca traz o token.
  */
-export function InvitesCard() {
-  const [load, setLoad] = useState<Load>({ status: 'loading' })
-  const [tick, setTick] = useState(0)
+export function InvitesCard({ invites }: { invites: InviteListState }) {
+  const { load, refresh, retry } = invites
   const [busy, setBusy] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
   const [created, setCreated] = useState<CreatedInvite | null>(null)
   const [copyNote, setCopyNote] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    listInvites()
-      .then((data) => {
-        if (cancelled) return
-        setLoad(data.enabled ? { status: 'ready', data } : { status: 'hidden' })
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return
-        // Sem servidor configurado ou sem sessao: o cartao nao aparece. Falha de rede: erro com nova tentativa.
-        const silent = err instanceof ApiError && (err.code === 'disabled' || err.code === 'no_session')
-        setLoad(silent ? { status: 'hidden' } : { status: 'error' })
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [tick])
-
-  const refresh = () => setTick((n) => n + 1)
-
-  const retry = () => {
-    setLoad({ status: 'loading' })
-    refresh()
-  }
 
   const create = async (kind: InviteKind) => {
     if (busy !== null) return
@@ -170,9 +135,9 @@ export function InvitesCard() {
     )
   }
 
+  if (!hasInviteContent(load)) return null
   const { canInviteGroup, canInvitePartner } = load.data
   const pending = load.data.invites ?? []
-  if (!canInviteGroup && !canInvitePartner && pending.length === 0) return null
 
   return (
     <SettingsCard id="convites" icon={Mail} title="Convites" subtitle="Links de cadastro de uso único">

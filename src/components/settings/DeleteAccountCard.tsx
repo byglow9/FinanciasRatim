@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth'
-import { Trash2, UserX } from 'lucide-react'
-import { SettingsCard } from '@/components/settings/SettingsCard'
+import { Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -36,8 +35,9 @@ function failText(err: unknown): string {
 }
 
 /**
- * Cartão "Conta" (D-10): a própria pessoa apaga a conta, com reautenticação por senha e o texto
- * APAGAR. O cenário vem do servidor; bloqueado (conta do dono), erro ou carregando não mostram nada.
+ * Linha final e discreta "Apagar minha conta" (D-10): a própria pessoa apaga a conta, com
+ * reautenticação por senha e o texto APAGAR. O cenário vem do servidor; bloqueado (conta do dono),
+ * erro ou carregando não mostram nada. Âncora #conta.
  */
 export function DeleteAccountCard() {
   const { user, signOut } = useAuth()
@@ -120,15 +120,15 @@ export function DeleteAccountCard() {
   }
 
   return (
-    <SettingsCard id="conta" icon={UserX} title="Conta" subtitle="Apagar a conta e os seus dados">
+    <div id="conta" className="scroll-mt-4">
       <button
         type="button"
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
-        className="flex min-h-14 w-full items-center gap-3 rounded-2xl bg-surface-2 px-4 py-3 text-left text-base font-bold text-danger-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="flex min-h-11 w-full items-center justify-center gap-2 rounded-btn text-xs font-bold text-danger-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
-        <Trash2 className="h-5 w-5 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1">Apagar minha conta</span>
+        <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+        Apagar minha conta
       </button>
 
       <Sheet open={open} onClose={close} title="Apagar minha conta">
@@ -179,6 +179,6 @@ export function DeleteAccountCard() {
           </Button>
         </form>
       </Sheet>
-    </SettingsCard>
+    </div>
   )
 }

@@ -4,6 +4,7 @@ import { CircleAlert, LogOut } from 'lucide-react'
 import { useArea } from '@/contexts/AreaContext'
 import { useAuth } from '@/contexts/AuthContext'
 import { useBankFreshness } from '@/hooks/useBankFreshness'
+import { useInviteList } from '@/hooks/useInviteList'
 import { useNow } from '@/hooks/useNow'
 import { useHashReveal } from '@/hooks/useSectionReveal'
 import { AccountsCard } from '@/components/settings/AccountsCard'
@@ -30,6 +31,8 @@ export function SettingsPage() {
   const { signOut } = useAuth()
   const { items } = useBankFreshness()
   const now = useNow(60_000)
+  // Uma leitura de convites por visita: alimenta o cartao.
+  const invites = useInviteList()
 
   useHashReveal(undefined, settingsStatus === 'ready')
 
@@ -96,7 +99,7 @@ export function SettingsPage() {
       <AppearanceCard />
       <VintemToneCard />
       <NotificationsCard />
-      <InvitesCard />
+      <InvitesCard invites={invites} />
       <AppCard />
       <DeleteAccountCard />
 

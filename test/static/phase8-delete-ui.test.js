@@ -50,7 +50,7 @@ test('o envio exige a senha e o texto APAGAR exato, sem atalho (T-08-63)', () =>
   assert.match(src, /Apagar minha conta para sempre/)
   // remove() so e chamado pelo envio do formulario, depois da trava
   assert.equal(count(src, 'remove(secret)'), 1)
-  const submit = between(src, 'const submit =', 'return (\n    <SettingsCard')
+  const submit = between(src, 'const submit =', 'return (\n    <div id="conta"')
   assert.ok(at(submit, 'if (busy || !ready) return') < at(submit, 'void remove(secret)'))
   assert.equal(count(src, 'onSubmit={submit}'), 1)
   assert.doesNotMatch(src, /useEffect\([\s\S]{0,300}?(remove\(|deleteAccount\()/, 'nada de confirmacao automatica')
@@ -76,7 +76,7 @@ test('a senha nao vai a storage, console nem URL (T-08-64)', () => {
 
 test('os campos sao limpos ao enviar e ao fechar (T-08-64)', () => {
   const src = code(CARD)
-  const submit = between(src, 'const submit =', 'return (\n    <SettingsCard')
+  const submit = between(src, 'const submit =', 'return (\n    <div id="conta"')
   const send = at(submit, 'void remove(secret)')
   for (const clear of ["setPassword('')", "setConfirmText('')"]) {
     assert.ok(at(submit, clear) < send, `${clear} precisa vir antes do envio`)
@@ -90,7 +90,7 @@ test('os campos sao limpos ao enviar e ao fechar (T-08-64)', () => {
 test('carregando, erro e cenario bloqueado nao renderizam o cartao (T-08-65)', () => {
   const src = code(CARD)
   const gate = at(src, "if (scenario === null || scenario === 'bloqueado') return null")
-  assert.ok(gate < at(src, '<SettingsCard'), 'a trava vem antes do cartao')
+  assert.ok(gate < at(src, '<div id="conta"'), 'a trava vem antes do cartao')
   assert.match(src, /useState<AccountScenario \| null>\(null\)/)
   assert.match(src, /\.catch\(\(\) => \{\s*if \(!cancelled\) setScenario\('bloqueado'\)/)
   const svc = code(SERVICE)
@@ -132,9 +132,10 @@ test('estados: Apagando, aria-live, alvo de toque e foco dentro da folha', () =>
   assert.match(src, /busy \? 'Apagando…' : 'Apagar minha conta para sempre'/)
   assert.match(src, /aria-live="polite"/)
   assert.match(src, /text-danger-ink/)
-  assert.equal(count(src, 'min-h-14'), 2, 'linha e botao com pelo menos 44px')
+  assert.equal(count(src, 'min-h-14'), 1, 'botao da folha com pelo menos 44px')
+  assert.equal(count(src, 'min-h-11'), 1, 'gatilho com pelo menos 44px')
   assert.equal(count(src, 'readOnly={busy}'), 2)
-  const submit = between(src, 'const submit =', 'return (\n    <SettingsCard')
+  const submit = between(src, 'const submit =', 'return (\n    <div id="conta"')
   at(submit, 'passwordRef.current?.focus()')
 })
 

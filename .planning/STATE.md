@@ -298,6 +298,12 @@ None yet.
 - G-01: window.confirm em src/components/settings/BankConnections.tsx reprova a guarda transversal da 3.1 (test:static sai 1); decisao do dono pendente
 - 06-08: nao publicar antes de npm run test:emu e test:rules; origin/main ja estava em a9897c61 (conferir Railway e a importacao do cartao sem o portao do D-13)
 
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261201-e84 | Apresentação no convite, botão gostei, sobrancelhas do porco e Configurações em índice | 2026-12-01 | fcea1c75 | [261201-e84](./quick/261201-e84-like-com-retorno-visual-apresentacao-no-/) |
+
 ### Roadmap Evolution
 
 - Phase 03.1 inserted after Phase 3: Redesign das abas no estilo da Home (UX mobile)

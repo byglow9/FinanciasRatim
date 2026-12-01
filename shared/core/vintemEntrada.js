@@ -1,9 +1,11 @@
 // @ts-check
 // Tabelas do Vintem de entrada (tela de Login), portadas do sketch 029 (engine.js, commit
-// 25ae8e33). Variante opcional do mesmo motor: olhos simetricos (largos, palpebras iguais, sem
-// sobrancelha clara), olhar neutro natural e seis estados: neutro, triste e dormindo (Login, plano
-// 05-22) mais atento, surpreso e feliz (cenas do onboarding, plano 05-23; as reacoes susto e festa
-// do motor forcam surpreso e feliz).
+// 25ae8e33). Variante opcional do mesmo motor: olhos simetricos (largos, palpebras iguais), olhar
+// neutro natural e seis estados: neutro, triste e dormindo (Login, plano 05-22) mais atento,
+// surpreso e feliz (cenas do onboarding, plano 05-23; as reacoes susto e festa do motor forcam
+// surpreso e feliz).
+// Em 01/12/2026 o dono revogou o "sem sobrancelha" do sketch 029: a variante tem sobrancelhas
+// simetricas (ENTRADA_BROW), movidas pelo `by` e pelo `bt` de cada estado.
 // O Vintem do resto do app nao muda (STATE_PARAMS, VINTEM_STATES e ACCESSORY_BY_STATE ficam
 // como estao). Sem relogio, sem pacote, sem DOM.
 
@@ -67,3 +69,6 @@ export const ENTRADA_ACCESSORY = Object.freeze({
 
 /** Posicao dos olhos: dx do centro (olhos do sketch em x 91 e 149) e y. */
 export const ENTRADA_EYE = Object.freeze({ dx: 29, y: 109 })
+
+/** Sobrancelhas: folga acima do olho e curvatura do arco (somada ao `bc` do estado). */
+export const ENTRADA_BROW = Object.freeze({ gap: 10, arch: 4 })

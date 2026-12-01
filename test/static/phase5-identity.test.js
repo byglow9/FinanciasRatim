@@ -184,6 +184,17 @@ test('escala 12/16/28/56 e alvos de 44px limpos nos arquivos novos', () => {
   assert.deepEqual(touchProblems([LOGIN, WORDMARK, SAY]), [])
 })
 
+test('o porco de entrada tem sobrancelhas: drawFront desenha as duas nos dois looks', () => {
+  const src = code('src/lib/vintem/view.ts')
+  const start = src.indexOf('function drawFront(')
+  assert.ok(start >= 0, 'sem drawFront')
+  const fn = src.slice(start, src.indexOf('\n}\n', start))
+  assert.equal((fn.match(/\bdrawBrow\(/g) ?? []).length, 4, 'duas sobrancelhas no look entrada e duas no app')
+  assert.match(fn, /ENTRADA_BROW\.gap/, 'sem a folga de ENTRADA_BROW')
+  assert.match(fn, /ENTRADA_BROW\.arch/, 'sem o arco de ENTRADA_BROW')
+  assert.doesNotMatch(fn, /put\(P\.b[LR], 'display'/, 'drawFront ainda esconde ou mostra sobrancelha por display')
+})
+
 test('public/piggy.svg e public/vite.svg nao existem e nada os referencia', () => {
   for (const f of ['public/piggy.svg', 'public/vite.svg']) assert.ok(!exists(f), `${f} ainda existe`)
   const files = [...listText('src'), ...listText('public'), 'index.html']

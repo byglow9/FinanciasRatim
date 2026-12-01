@@ -411,6 +411,15 @@ const READ_SCENE = `(() => {
 
 const near = (a, b, tol) => typeof a === 'number' && Math.abs(a - b) <= tol
 
+/** Verdadeiro se todo porco de entrada na tela tem as duas sobrancelhas desenhadas e visiveis. */
+const ENTRADA_BROWS = `(() => {
+  const pigs = [...document.querySelectorAll('svg.vt-entrada')]
+  return pigs.length > 0 && pigs.every((svg) => ['-bL', '-bR'].every((end) => {
+    const p = svg.querySelector('[id$="' + end + '"]')
+    return !!p && !!p.getAttribute('d') && p.getAttribute('display') !== 'none' && getComputedStyle(p).display !== 'none' && p.getBoundingClientRect().width > 0
+  }))
+})()`
+
 // cenario 0 (smoke): portao, tela 1 nova e Pular.
 async function scenarioGate({ page, check, navigate }) {
   const reached = await reachOnboarding(page, navigate)
@@ -434,6 +443,7 @@ async function scenarioGate({ page, check, navigate }) {
   })()`)
   check('portao-tela-1-titulo-seu-mes-num-numero', t1.h1 === T1, t1)
   check('portao-tela-1-um-so-vintem-de-entrada', t1.vintems === 1, t1)
+  check('portao-tela-1-porco-com-as-duas-sobrancelhas', await until(page, ENTRADA_BROWS, 3000), {})
   check('portao-tela-1-print-carregado-com-o-nome-do-tema', t1.imgLoaded && /home-claro/.test(t1.imgSrc ?? ''), t1)
   check('portao-tela-1-fala-completa-em-sr-only', t1.say === SAY1 && t1.sayHidden, t1)
   check('portao-tela-1-quatro-pontos-e-passo-1-de-4', t1.dots === 4 && t1.step === 'Passo 1 de 4', t1)
@@ -442,6 +452,7 @@ async function scenarioGate({ page, check, navigate }) {
   await click(page, 'Pular')
   const login = await until(page, FORM, 4000)
   check('pular-leva-ao-login', login, {})
+  check('login-porco-com-as-duas-sobrancelhas', login && (await until(page, ENTRADA_BROWS, 3000)), {})
   check('pular-grava-a-marca', (await readKey(page)) === '1', { key: await readKey(page) })
 }
 
@@ -941,6 +952,7 @@ async function scenarioInvite({ page, check, navigate }) {
   check('convite-criar-conta-leva-ao-formulario', form, {})
   check('convite-saida-grava-a-marca', (await readKey(page)) === '1', { key: await readKey(page) })
   if (!form) return
+  check('convite-cadastro-porco-com-as-duas-sobrancelhas', await until(page, ENTRADA_BROWS, 3000), {})
 
   await fill(page, 'nome', 'Pessoa Teste')
   await fill(page, 'email', 'pessoa@exemplo.invalid')

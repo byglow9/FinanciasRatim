@@ -9,6 +9,7 @@ import {
   ENTRADA_PARAMS,
   ENTRADA_ACCESSORY,
   ENTRADA_EYE,
+  ENTRADA_BROW,
 } from './vintemEntrada.js'
 
 const DT60 = 1 / 60
@@ -79,6 +80,16 @@ test('olhos em dx 29 e y 109 com vao de pelo menos 8 unidades no neutro', () => 
   assert.equal(ENTRADA_EYE.y, 109)
   const gap = 2 * ENTRADA_EYE.dx - 2 * merged('neutro').ew
   assert.ok(gap >= 8, `vao ${gap}`)
+})
+
+test('sobrancelhas de entrada: arqueadas e nunca encostando no olho em nenhum estado', () => {
+  assert.ok(Object.isFrozen(ENTRADA_BROW))
+  assert.ok(ENTRADA_BROW.arch > 0, `arch ${ENTRADA_BROW.arch}`)
+  for (const name of ENTRADA_STATES) {
+    const free = ENTRADA_BROW.gap - merged(name).by
+    // 2,3 e a metade do traco de 4,6
+    assert.ok(free > 2.3, `${name}: folga ${free}`)
+  }
 })
 
 test('modelo de entrada dormindo assenta com cvL perto de 1 e o acessorio Z ligado', () => {

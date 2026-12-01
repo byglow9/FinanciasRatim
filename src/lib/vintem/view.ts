@@ -3,7 +3,7 @@
 // passa por arredondamento que nunca escreve NaN nem infinito. React nunca participa.
 import { VintemModel, type VintemPose } from '@shared/core/vintemModel.js'
 import { mulberry32 } from '@shared/core/vintemSpring.js'
-import { ENTRADA_EYE } from '@shared/core/vintemEntrada.js'
+import { ENTRADA_BROW, ENTRADA_EYE } from '@shared/core/vintemEntrada.js'
 import { ACCESSORY_ANCHORS, COIN, EYE, FLIP, FRONT, GROUND, PROFILE, TEAR } from './geometry'
 import { getPointer, registerInstance, setInstanceFollow, simWorld, wake } from './world'
 
@@ -414,11 +414,12 @@ function drawFront(P: Parts, pose: VintemPose, look: VintemLook) {
   put(P.snoutG, 'transform', `translate(${FRONT.snout.cx},${FRONT.snout.cy})`)
 
   if (look === 'entrada') {
-    // entrada: olhos do sketch 029 e sem sobrancelha (a expressao vem so da palpebra)
-    drawEye(P.eyeL, pose, e.cvL, GROUND.x - ENTRADA_EYE.dx, ENTRADA_EYE.y, 1, 1, look)
+    // entrada: olhos do sketch 029 e sobrancelhas simetricas (dono, 01/12/2026); sem `ba`
+    const r = drawEye(P.eyeL, pose, e.cvL, GROUND.x - ENTRADA_EYE.dx, ENTRADA_EYE.y, 1, 1, look)
     drawEye(P.eyeR, pose, e.cvR, GROUND.x + ENTRADA_EYE.dx, ENTRADA_EYE.y, -1, 1, look)
-    put(P.bL, 'display', 'none')
-    put(P.bR, 'display', 'none')
+    const browY = ENTRADA_EYE.y - r - ENTRADA_BROW.gap + e.by
+    drawBrow(P.bL, GROUND.x - ENTRADA_EYE.dx, browY, 1, e.bt, ENTRADA_BROW.arch + e.bc)
+    drawBrow(P.bR, GROUND.x + ENTRADA_EYE.dx, browY, -1, e.bt, ENTRADA_BROW.arch + e.bc)
     return
   }
   const ex = EYE.dx

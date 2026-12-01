@@ -778,3 +778,115 @@ test('sem 2o pagamento: twoPay falso e nextPay nulo (D-06)', () => {
   assert.equal(v.nextPay, null)
   assert.equal(v.safeCents, 300000)
 })
+
+const paidInternet = { billId: 'internet', month: 12, year: 2026, paidCents: 10000 }
+const rent = (amountCents) => ({ id: 'aluguel', name: 'Aluguel', dueDay: 10, amountCents })
+const entry = (day, amount, extra = {}) => ({ type: 'entrada', amount, date: noon(day), ...extra })
+
+test('nextPay: conta ja paga que vence depois do 2o pagamento e descontada', () => {
+  const v = twoPayView({ payments: [paidInternet] })
+  assert.equal(v.safeCents, 300000)
+  assert.equal(v.nextPay.availableCents, 50000)
+})
+
+test('nextPay: conta que vence no proprio dia do 2o pagamento nao entra', () => {
+  const v = twoPayView({ bills: [rent(150000), { id: 'luz', name: 'Luz', dueDay: 20, amountCents: 10000 }] })
+  assert.equal(v.safeCents, 300000)
+  assert.equal(v.nextPay.availableCents, 60000)
+})
+
+test('nextPay: pode ser negativo e nunca e zerado', () => {
+  const v = twoPayView({ bills: [rent(300000)], transactions: [] })
+  assert.equal(v.safeCents, 200000)
+  assert.equal(v.nextPay.availableCents, -50000)
+})
+
+test('nextPay: com o mes negativo mostra o pior dos dois (D-08)', () => {
+  const v = twoPayView({ bills: [{ id: 'obra', name: 'Obra', dueDay: 25, amountCents: 520000 }], transactions: [] })
+  assert.equal(v.safeCents, -20000)
+  assert.equal(v.nextPay.availableCents, -20000)
+})
+
+test('nextPay: entrada ja recebida maior que a 1a parte vale, com o mes como teto', () => {
+  const v = twoPayView({ transactions: [spentOn('2026-12-07', 400), entry('2026-12-07', 5000)] })
+  assert.equal(v.nextPay.availableCents, 300000)
+})
+
+test('nextPay: transferencia e entrada com data futura nao contam como recebidas', () => {
+  const v = twoPayView({
+    transactions: [
+      spentOn('2026-12-07', 400),
+      entry('2026-12-07', 5000, { transfer: true }),
+      entry('2026-12-15', 5000),
+    ],
+  })
+  assert.equal(v.nextPay.availableCents, 60000)
+})
+
+test('nextPay: ciclo passado e ciclo futuro dao nulo', () => {
+  for (const day of ['2026-11-10', '2027-01-10']) {
+    const v = buildBudgetView({
+      now: noon('2026-12-10'),
+      cycle: cycleOf(noon(day), 5),
+      config: TWO_PAY,
+      transactions: [],
+      bills: TWO_PAY_BILLS,
+      payments: [],
+      categoryDefs: DEFS,
+    })
+    assert.equal(v.twoPay, true)
+    assert.equal(v.nextPay, null, day)
+  }
+})
+
+test('nextPay: par 20 e 5 em 25 nov aponta 5 dez (D-10)', () => {
+  const config = setPaySchedule({ salaryDay: 20, expectedIncomeCents: 500000 }, 20, 5)
+  const v = twoPayView({ today: '2026-11-25', config, bills: [], transactions: [] })
+  assert.deepEqual(v.nextPay.date, { year: 2026, month: 12, day: 5 })
+  assert.equal(v.nextPay.availableCents, 250000)
+})
+
+test('nextPay: sem renda e sem entradas e nulo', () => {
+  const config = setPaySchedule({ salaryDay: 5 }, 5, 20)
+  const v = twoPayView({ config, transactions: [] })
+  assert.equal(v.twoPay, true)
+  assert.equal(v.nextPay, null)
+})
+
+test('duas partes nao mudam o ciclo nem nenhum outro numero da view (D-04, D-06, D-12)', () => {
+  const single = { salaryDay: 5, expectedIncomeCents: 500000, limits: { lazer: [{ from: '2026-12', cents: 30000 }] } }
+  const double = setPaySchedule(single, 5, 20)
+  const now = noon('2026-12-10')
+  assert.deepEqual(cycleOf(now, normalizePersonConfig(double).salaryDay), cycleOf(now, single.salaryDay))
+  const without = twoPayView({ config: single, payments: [paidInternet] })
+  const withParts = twoPayView({ config: double, payments: [paidInternet] })
+  const { twoPay: a, nextPay: b, ...restWithout } = without
+  const { twoPay: c, nextPay: d, ...restWith } = withParts
+  assert.deepEqual(restWith, restWithout)
+  assert.deepEqual([a, b, c, d?.availableCents], [false, null, true, 50000])
+})
+
+test('janela de gasto: o que e do dia do 2o pagamento em diante nao entra', () => {
+  const v = twoPayView({
+    transactions: [spentOn('2026-12-07', 400), spentOn('2026-12-20', 100), spentOn('2026-12-22', 50)],
+  })
+  assert.equal(v.safeCents, 285000)
+  assert.equal(v.nextPay.availableCents, 60000)
+})
+
+test('janela de gasto: gasto com data futura antes do 2o pagamento e descontado', () => {
+  const v = twoPayView({ transactions: [spentOn('2026-12-07', 400), spentOn('2026-12-15', 100)] })
+  assert.equal(v.nextPay.availableCents, 50000)
+})
+
+test('parte do ciclo: a sobreposicao da 2a parte muda so o ciclo dela', () => {
+  const withOverride = (key) => ({ ...TWO_PAY, secondPay: { day: 20, cents: 250000, overrides: { [key]: 100000 } } })
+  assert.equal(twoPayView({ config: withOverride('2026-12') }).nextPay.availableCents, 210000)
+  assert.equal(twoPayView({ config: withOverride('2027-01') }).nextPay.availableCents, 60000)
+})
+
+test('total so deste ciclo sem parte propria divide ao meio (D-09)', () => {
+  const v = twoPayView({ config: { ...TWO_PAY, incomeOverrides: { '2026-12': 600000 } } })
+  assert.equal(v.safeCents, 400000)
+  assert.equal(v.nextPay.availableCents, 110000)
+})

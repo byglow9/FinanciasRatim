@@ -326,3 +326,14 @@ test('secondPayDate: 1o dia 5 e 2o dia 20 cai no dia 20 do mes de inicio do cicl
   const c = cycleOf(at('2026-12-10T15:00:00Z'), 5)
   assert.deepEqual(secondPayDate(c, 20), { year: 2026, month: 12, day: 20 })
 })
+
+test('secondPayDate: casos de borda do mes, do ano e de fevereiro (D-03, D-10)', () => {
+  const second = (today, first, day) => secondPayDate(cycleOf(at(`${today}T15:00:00Z`), first), day)
+  // 2o dia menor que o 1o cai no mes seguinte
+  assert.deepEqual(second('2026-11-25', 20, 5), { year: 2026, month: 12, day: 5 })
+  assert.deepEqual(second('2027-02-15', 15, 30), { year: 2027, month: 2, day: 28 })
+  assert.deepEqual(second('2027-01-31', 31, 1), { year: 2027, month: 2, day: 1 })
+  // 28 e 30 caem na mesma data em fevereiro: sem 2a data no ciclo
+  assert.equal(second('2027-02-28', 28, 30), null)
+  assert.deepEqual(second('2026-12-25', 20, 5), { year: 2027, month: 1, day: 5 })
+})

@@ -314,3 +314,136 @@ test('sem 2o pagamento a configuracao normalizada continua com as quatro chaves 
     'limits',
   ])
 })
+
+// Configuracao ligada com a parte ajustada gravada direto: base 5000, 1a 3000 e 2a 2000.
+const adjusted = (extra = {}) => ({
+  salaryDay: 5,
+  expectedIncomeCents: 500000,
+  secondPay: { day: 20, cents: 200000, overrides: {} },
+  ...extra,
+})
+const parts = (cfg, key = null) => {
+  const p = incomePartsForCycle(cfg, key)
+  return [p.firstCents, p.secondCents]
+}
+
+test('D-09: total novo na base refaz a 2a parte para o piso da metade', () => {
+  const cfg = setExpectedIncome(adjusted(), 600001)
+  assert.equal(cfg.expectedIncomeCents, 600001)
+  assert.equal(cfg.secondPay.cents, 300000)
+  assert.deepEqual(parts(cfg), [300001, 300000])
+})
+
+test('D-09: salvar o mesmo total na base mantem as partes ajustadas', () => {
+  const cfg = setExpectedIncome(adjusted(), 500000)
+  assert.equal(cfg.secondPay.cents, 200000)
+  assert.deepEqual(parts(cfg), [300000, 200000])
+})
+
+test('D-09 por ciclo: total diferente divide ao meio so naquele ciclo', () => {
+  const cfg = setExpectedIncome(adjusted(), 700000, '2026-12')
+  assert.equal(cfg.incomeOverrides['2026-12'], 700000)
+  assert.equal(cfg.secondPay.overrides['2026-12'], 350000)
+  assert.deepEqual(parts(cfg, '2026-12'), [350000, 350000])
+  assert.deepEqual(parts(cfg, '2027-01'), [300000, 200000])
+  assert.deepEqual(parts(cfg), [300000, 200000])
+})
+
+test('D-09 por ciclo: o mesmo total leva a divisao atual para o ciclo', () => {
+  const cfg = setExpectedIncome(adjusted(), 500000, '2026-12')
+  assert.equal(cfg.incomeOverrides['2026-12'], 500000)
+  assert.equal(cfg.secondPay.overrides['2026-12'], 200000)
+  assert.deepEqual(parts(cfg, '2026-12'), [300000, 200000])
+  // um total base novo depois nao mexe no ciclo que tem total proprio
+  const later = setExpectedIncome(cfg, 600000)
+  assert.deepEqual(parts(later, '2026-12'), [300000, 200000])
+  assert.deepEqual(parts(later, '2027-01'), [300000, 300000])
+})
+
+test('D-09: total base novo descarta as partes de ciclos sem total proprio', () => {
+  const cfg = adjusted({
+    incomeOverrides: { '2026-12': 700000 },
+    secondPay: { day: 20, cents: 200000, overrides: { '2026-12': 100000, '2027-01': 150000 } },
+  })
+  assert.deepEqual(setExpectedIncome(cfg, 600000).secondPay.overrides, { '2026-12': 100000 })
+  // mesmo total: nada e descartado
+  assert.deepEqual(setExpectedIncome(cfg, 500000).secondPay.overrides, {
+    '2026-12': 100000,
+    '2027-01': 150000,
+  })
+})
+
+test('D-09: total de um ciclo gravado antes de ligar a opcao divide ao meio', () => {
+  const before = setExpectedIncome({ salaryDay: 5, expectedIncomeCents: 500000 }, 600000, '2026-12')
+  const cfg = setPaySchedule(before, 5, 20)
+  assert.deepEqual(parts(cfg, '2026-12'), [300000, 300000])
+  assert.deepEqual(parts(cfg), [250000, 250000])
+})
+
+test('sem 2o pagamento, setExpectedIncome devolve o mesmo de antes (D-06)', () => {
+  const cfg = { salaryDay: 5, expectedIncomeCents: 500000 }
+  assert.equal(
+    JSON.stringify(setExpectedIncome(cfg, 600000)),
+    '{"salaryDay":5,"expectedIncomeCents":600000,"incomeOverrides":{},"limits":{}}'
+  )
+  assert.equal(
+    JSON.stringify(setExpectedIncome(cfg, 600000, '2026-12')),
+    '{"salaryDay":5,"expectedIncomeCents":500000,"incomeOverrides":{"2026-12":600000},"limits":{}}'
+  )
+})
+
+test('nenhum gravador apaga o 2o pagamento', () => {
+  const cfg = adjusted({ secondPay: { day: 20, cents: 200000, overrides: { '2026-12': 100000 } } })
+  const expected = { day: 20, cents: 200000, overrides: { '2026-12': 100000 } }
+  assert.deepEqual(setSalaryDay(cfg, 10).secondPay, expected)
+  assert.deepEqual(setExpectedIncome(cfg, 500000).secondPay, expected)
+  assert.deepEqual(setExpectedIncome(cfg, 900000, '2027-02').secondPay, {
+    day: 20,
+    cents: 200000,
+    overrides: { '2026-12': 100000, '2027-02': 450000 },
+  })
+  assert.deepEqual(setCategoryLimit(cfg, 'lazer', '2026-12', 10000).secondPay, expected)
+  assert.deepEqual(setPaySchedule(cfg, 5, 25).secondPay, { ...expected, day: 25 })
+})
+
+test('normalizePersonConfig: 2o pagamento invalido vira recebimento unico', () => {
+  const bad = [
+    null,
+    'x',
+    [20, 100],
+    { day: 5, cents: 100 },
+    { day: 0, cents: 100 },
+    { day: 32, cents: 100 },
+    { day: '20', cents: 100 },
+    { day: 20 },
+    { day: 20, cents: -1 },
+    { day: 20, cents: 1.5 },
+    { day: 20, cents: INCOME_MAX_CENTS + 1 },
+  ]
+  for (const secondPay of bad) {
+    const cfg = normalizePersonConfig({ salaryDay: 5, expectedIncomeCents: 500000, secondPay })
+    assert.equal(Object.prototype.hasOwnProperty.call(cfg, 'secondPay'), false, JSON.stringify(secondPay))
+  }
+})
+
+test('normalizePersonConfig: parte limitada ao total e overrides filtrados, sem mutar a entrada', () => {
+  const raw = JSON.parse(
+    '{"salaryDay":5,"expectedIncomeCents":100000,"secondPay":{"day":20,"cents":300000,' +
+      '"overrides":{"2026-12":5000,"2026-13":1,"x":2,"2027-01":-1,"__proto__":3,"constructor":4}}}'
+  )
+  const snapshot = JSON.stringify(raw)
+  const cfg = normalizePersonConfig(raw)
+  assert.equal(cfg.secondPay.cents, 100000)
+  assert.deepEqual(Object.keys(cfg.secondPay.overrides), ['2026-12'])
+  assert.equal(Object.getPrototypeOf(cfg.secondPay.overrides), Object.prototype)
+  cfg.secondPay.overrides['2026-12'] = 1
+  assert.equal(JSON.stringify(raw), snapshot)
+})
+
+test('incomePartsForCycle: a parte do ciclo nunca passa do total do ciclo', () => {
+  const cfg = adjusted({
+    incomeOverrides: { '2026-12': 50000 },
+    secondPay: { day: 20, cents: 200000, overrides: { '2026-12': 90000 } },
+  })
+  assert.deepEqual(parts(cfg, '2026-12'), [0, 50000])
+})

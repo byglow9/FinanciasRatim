@@ -67,6 +67,24 @@ test('o formulario so aparece depois do convite conferido e o aceite vem antes d
   assert.ok(src.includes('Você já está com uma conta aberta neste aparelho. Saia dela para usar este convite.'))
 })
 
+test('o convite conferido mostra a apresentacao antes do cadastro, sem entregar o token a ela', () => {
+  const src = code(PAGE)
+  assert.match(src, /const \[presented, setPresented\] = useState\(\(\) => readOnboardingSeen\(\)\)/, 'estado fora de readOnboardingSeen')
+  assert.match(
+    src,
+    /if \(showForm && !presented\) \{\s*return <Onboarding mode="first" invited onFinish=\{\(\) => setPresented\(true\)\} \/>/,
+    'sem o retorno antecipado com mode first e invited',
+  )
+  // depois de todos os hooks: o retorno antecipado nunca muda a quantidade de hooks por render
+  const early = src.indexOf('if (showForm && !presented)')
+  assert.ok(early > src.indexOf('useForm<FormData>('), 'o retorno antecipado vem antes do useForm')
+  assert.doesNotMatch(src.slice(early), /\buse(State|Effect|Form|Ref|Memo|Callback)\b/, 'hook depois do retorno antecipado')
+  const tags = src.match(/<Onboarding\b[\s\S]*?\/>/g) ?? []
+  assert.equal(tags.length, 1, 'a apresentacao e montada em um unico lugar')
+  assert.doesNotMatch(tags[0], /token/i, 'o token foi passado a apresentacao')
+  assert.doesNotMatch(code(APP), /Onboarding/, 'a apresentacao nao mora no App nem no InviteGate')
+})
+
 test('a tela de cadastro nao fala de acesso tecnico de quem administra (D-09)', () => {
   const src = code(PAGE)
   assert.doesNotMatch(src, /administra|acesso t[eé]cnico|servidor/i)

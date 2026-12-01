@@ -9,9 +9,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { CoincWordmark } from '@/components/brand/CoincWordmark'
+import { Onboarding } from '@/components/onboarding/Onboarding'
 import { Vintem } from '@/components/vintem/Vintem'
 import { VintemSay } from '@/components/vintem/VintemSay'
 import { ApiError } from '@/lib/api'
+import { readOnboardingSeen } from '@/lib/onboarding'
 import { acceptInvite, peekInvite, type InviteGender, type InviteKind, type InviteMode } from '@/services/invite.service'
 import { cn } from '@/lib/utils'
 
@@ -154,6 +156,8 @@ export function InvitePage() {
   const [showPassword, setShowPassword] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  // Lido uma vez: aparelho que ja viu a apresentacao vai direto ao formulario.
+  const [presented, setPresented] = useState(() => readOnboardingSeen())
 
   // Tira o token da barra de enderecos e do historico assim que a tela monta.
   useEffect(() => {
@@ -274,6 +278,13 @@ export function InvitePage() {
   const vintemState = phase === 'invalido' ? 'triste' : phase === 'falha' || signedIn ? 'surpreso' : phase === 'feito' ? 'feliz' : 'neutro'
   const showForm = phase === 'pronto' && !signedIn && !loading
   const describedBy = (errorId: string, hasError: boolean) => (hasError ? errorId : undefined)
+
+  // Convite conferido num aparelho novo: a apresentacao vem antes do cadastro. Fica depois de todos os
+  // hooks e a pagina continua montada, entao o token (so em estado) atravessa as quatro telas. A saida
+  // grava a marca; `presented` cobre o aparelho que recusa a gravacao.
+  if (showForm && !presented) {
+    return <Onboarding mode="first" invited onFinish={() => setPresented(true)} />
+  }
 
   return (
     <div className="min-h-dvh bg-background">

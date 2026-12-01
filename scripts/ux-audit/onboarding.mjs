@@ -8,8 +8,11 @@
 // decorativo, estado final, aneis e lente, digitacao); simetria dos olhos; prints por tema; movimento reduzido;
 // tela de adicionar (aparelho por agente de usuario, passos, avanco unico, evento do navegador, modo app); as quatro
 // saidas; replay em Ajustes; tema escuro; armazenamento que lanca; aviso de endereco novo; capturas para o dono.
-// Uso: . ./scripts/dev-env.sh && node scripts/ux-audit/onboarding.mjs [--smoke]
+// Uso: . ./scripts/dev-env.sh && node scripts/ux-audit/onboarding.mjs [--smoke | --convite]
 // `--smoke` roda so o cenario do portao (primeira abertura sem sessao mostra a tela 1 e Pular leva ao Login).
+// `--convite` roda so o cenario do link de convite: apresentacao antes do cadastro e o mesmo token no aceite.
+// So neste modo o Vite recebe VITE_BANK_API_URL=http://api.invalid (a variavel de processo vence o arquivo de
+// ambiente, entao nenhum servidor real e alcancado) e o fetch de /public/invite/ e substituido na pagina.
 // Saida: uma linha JSON por verificacao e a linha final `FALHAS n`. Codigos: 0 ok, 1 alguma verificacao
 // falhou, 2 falha do script. Capturas em .planning/phases/05-identidade-coinki-pwa-e-onboarding/captures/
 // onboarding-novo-* (pasta ignorada pelo git).
@@ -39,9 +42,9 @@ const LOGOUT = `[...document.querySelectorAll('button')].find((b) => b.textConte
 const BODY_TEXT = `document.body.innerText`
 
 /** Sobe o Vite do projeto em modo MOCK, so em 127.0.0.1. Devolve { stop }. */
-async function startVite({ timeoutMs = 45000 } = {}) {
+async function startVite({ timeoutMs = 45000, env = {} } = {}) {
   const child = spawn('npm', ['run', 'dev', '--', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
-    env: { ...process.env, VITE_USE_EMULATOR: 'true', BROWSER: 'none' },
+    env: { ...process.env, VITE_USE_EMULATOR: 'true', BROWSER: 'none', ...env },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   })
@@ -240,6 +243,11 @@ async function inTab(chrome, name, viewport, opts, results, fn) {
 
 const KEY = 'coinc:onboarding:v1'
 const SMOKE = process.argv.includes('--smoke')
+const CONVITE = process.argv.includes('--convite')
+// Token ficticio no formato do convite (43 caracteres); nunca existiu em servidor nenhum.
+const INVITE_TOKEN = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ'
+const INVITE_NOTICE = 'Antes de abrir pelo ícone, crie sua conta aqui. É com ela que você entra.'
+const INVITE_FORM = `document.querySelector('form[aria-label="Criar conta"]')`
 const CAPTURES = fileURLToPath(new URL('../../.planning/phases/05-identidade-coinki-pwa-e-onboarding/captures/', import.meta.url))
 // Plano 05-23: quatro telas (S29-09, sketch 029).
 const T = ['Seu mês, num número', 'Um teto por categoria', 'Tudo no calendário', 'Coinc na tela inicial']
@@ -875,6 +883,97 @@ async function scenarioLegacyOrigin({ page, check, navigate }) {
   check('cenario-10-marca-de-sessao-continua-ate-o-login-dar-certo', (await stored()) === 'antigo', {})
 }
 
+/** Substitui o fetch so das rotas publicas do convite e guarda cada corpo enviado em window.__inviteCalls. */
+const INVITE_FETCH_STUB = `(() => {
+  const orig = window.fetch.bind(window)
+  window.__inviteCalls = []
+  window.fetch = (input, init) => {
+    const url = String(input && input.url ? input.url : input)
+    if (!url.includes('/public/invite/')) return orig(input, init)
+    window.__inviteCalls.push({ url, body: init && init.body ? String(init.body) : null })
+    const body = url.includes('/public/invite/peek') ? { ok: true, kind: 'grupo' } : { ok: true }
+    return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  }
+})()`
+
+/** Preenche um campo pelo setter nativo, para o React e o react-hook-form verem o evento input. */
+const fill = (page, id, value) =>
+  page.evaluate(`(() => {
+    const el = document.getElementById(${JSON.stringify(id)})
+    if (!el) return false
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, ${JSON.stringify(value)})
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+
+// cenario do convite (--convite): apresentacao antes do cadastro, o aceite leva o token do link e a segunda visita nao repete.
+async function scenarioInvite({ page, check, navigate }) {
+  await page.send('Page.addScriptToEvaluateOnNewDocument', { source: INVITE_FETCH_STUB })
+  const forget = () => page.evaluate(`localStorage.removeItem(${JSON.stringify(KEY)})`)
+  // Em MOCK o app abre logado tambem em /convite: toca em Sair para chegar ao convite sem sessao.
+  const openLink = async () => {
+    await navigate(`/convite#${INVITE_TOKEN}`, btn('Sair'))
+    await click(page, 'Sair')
+  }
+
+  await navigate('/convite', `document.body.innerText.includes('Esse convite não vale mais')`)
+  await forget()
+  await openLink()
+  const reached = await until(page, `${h1Text} === ${JSON.stringify(T1)}`, 6000)
+  check('convite-mostra-a-tela-1-antes-do-cadastro', reached && !(await page.evaluate(`!!${INVITE_FORM}`)), {})
+  if (!reached) return
+  const url = await page.evaluate(`({ path: location.pathname, hash: location.hash, search: location.search })`)
+  check('convite-url-sem-fragmento-nem-query', url.path === '/convite' && url.hash === '' && url.search === '', url)
+  check('convite-nao-grava-a-marca-ao-montar', (await readKey(page)) === null, {})
+  await goTo(page, LAST)
+  const last = await page.evaluate(`(() => {
+    const labels = [...document.querySelectorAll('main button')].filter((b) => b.checkVisibility({ visibilityProperty: true })).map((b) => b.textContent.trim())
+    return { labels, notice: document.body.innerText.includes(${JSON.stringify(INVITE_NOTICE)}), h1: ${h1Text} }
+  })()`)
+  check('convite-ultima-tela-com-criar-conta-e-agora-nao', last.labels.includes('Criar conta') && last.labels.includes('Agora não'), last)
+  check('convite-ultima-tela-com-o-aviso-de-criar-a-conta-aqui', last.notice, last)
+  check('convite-ultima-tela-sem-ja-adicionei-nem-entrar', !last.labels.includes('Já adicionei') && !last.labels.includes('Entrar'), last)
+  const m = await page.evaluate(readLayout())
+  check('convite-ultima-tela-sem-rolagem-horizontal-e-rodape-na-janela', m.docScrollWidth <= m.docClientWidth && m.footerBottom <= m.innerHeight && m.small.length === 0, m)
+
+  await click(page, 'Criar conta')
+  const form = await until(page, INVITE_FORM, 4000)
+  check('convite-criar-conta-leva-ao-formulario', form, {})
+  check('convite-saida-grava-a-marca', (await readKey(page)) === '1', { key: await readKey(page) })
+  if (!form) return
+
+  await fill(page, 'nome', 'Pessoa Teste')
+  await fill(page, 'email', 'pessoa@exemplo.invalid')
+  await fill(page, 'senha', 'senha-ficticia-1')
+  await fill(page, 'confirma', 'senha-ficticia-1')
+  await page.evaluate(`document.querySelector('input[name="genero"][value="x"]').click()`)
+  await page.evaluate(`document.querySelector('input[name="modo"][value="sozinho"]').click()`)
+  await sleep(200)
+  await page.evaluate(`${INVITE_FORM}.querySelector('button[type="submit"]').click()`)
+  const sent = await until(page, `window.__inviteCalls.some((c) => c.url.includes('/public/invite/accept'))`, 6000)
+  const calls = await page.evaluate(`window.__inviteCalls`)
+  const accept = calls.find((c) => c.url.includes('/public/invite/accept'))
+  const token = accept?.body ? JSON.parse(accept.body).token : null
+  check('convite-aceite-envia-o-token-do-link', sent && token === INVITE_TOKEN, { sent, sameToken: token === INVITE_TOKEN, calls: calls.length })
+  check('convite-chamadas-so-no-endereco-inexistente', calls.every((c) => c.url.startsWith('http://api.invalid/public/invite/')), { urls: calls.map((c) => c.url) })
+  check('convite-token-nunca-na-url-da-requisicao', calls.every((c) => !c.url.includes(INVITE_TOKEN)), {})
+  // A entrada automatica depois do aceite falha em MOCK (nao ha Firebase Auth): fora do que este cenario confere.
+  await sleep(500)
+
+  await openLink()
+  const direct = await until(page, INVITE_FORM, 6000)
+  check('convite-segunda-visita-vai-direto-ao-formulario', direct && !(await page.evaluate(`!!document.querySelector('main [data-scene]')`)), {})
+
+  await forget()
+  await openLink()
+  const again = await until(page, `${h1Text} === ${JSON.stringify(T1)}`, 6000)
+  check('convite-sem-a-marca-a-apresentacao-volta', again, {})
+  if (!again) return
+  await click(page, 'Pular')
+  check('convite-pular-leva-ao-formulario', await until(page, INVITE_FORM, 4000), {})
+  check('convite-pular-grava-a-marca', (await readKey(page)) === '1', {})
+}
+
 /** Capturas das quatro telas na pose final (movimento reduzido), no tema do seed, para o dono olhar antes de publicar. */
 function scenarioCaptures(theme) {
   return async ({ page, check, navigate }) => {
@@ -898,13 +997,17 @@ async function main() {
   let chrome = null
   const results = []
   try {
-    vite = await startVite()
+    vite = await startVite(CONVITE ? { env: { VITE_BANK_API_URL: 'http://api.invalid' } } : {})
     cleanups.push(() => vite.stop())
     chrome = await launchChrome()
     cleanups.push(() => chrome.close())
 
     const dark = { seed: { 'coinc:tema:v1': 'escuro' } }
     for (const viewport of VIEWPORTS) {
+      if (CONVITE) {
+        await inTab(chrome, 'convite', viewport, {}, results, scenarioInvite)
+        continue
+      }
       await inTab(chrome, 'portao', viewport, {}, results, scenarioGate)
       if (SMOKE) continue
       await inTab(chrome, 'tamanhos', viewport, {}, results, scenarioLayout)
@@ -922,7 +1025,7 @@ async function main() {
       await inTab(chrome, 'capturas-claro', viewport, { reduced: true }, results, scenarioCaptures('claro'))
       await inTab(chrome, 'capturas-escuro', viewport, { reduced: true, ...dark }, results, scenarioCaptures('escuro'))
     }
-    if (!SMOKE) {
+    if (!SMOKE && !CONVITE) {
       // Altura menor que 640: so a regiao do meio rola.
       await inTab(chrome, 'tamanhos', { width: 360, height: 560 }, {}, results, scenarioLayout)
     }

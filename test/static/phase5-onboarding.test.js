@@ -72,6 +72,18 @@ test('Onboarding tem os botoes e as props do contrato, com Pular, Agora nao e Fe
   assert.match(src, /step === 0 && 'invisible'/, 'Voltar da tela 1 deve ficar invisivel')
 })
 
+test('quem vem do convite termina em Criar conta, com o aviso para criar antes de abrir pelo icone', () => {
+  const src = code(ONB)
+  assert.match(src, /invited\?: boolean/, 'sem a prop invited')
+  assert.match(src, /invited = false/, 'invited sem padrao falso')
+  assert.match(src, /\{isLast && invited \? 'Criar conta' : isLast \?/, 'sem o rotulo Criar conta no caso invited')
+  assert.match(
+    src,
+    /\{isLast && invited && !isApp \? \(\s*<p className="mb-3 text-center text-xs text-muted-foreground">\s*Antes de abrir pelo ícone, crie sua conta aqui\. É com ela que você entra\./,
+    'aviso fora da condicao ultima tela, invited e nao app',
+  )
+})
+
 test('role dialog, aria-modal e o rotulo so existem no ramo replay', () => {
   const src = code(ONB)
   assert.equal((src.match(/role="dialog"/g) ?? []).length, 1, 'role="dialog" deve aparecer uma vez')

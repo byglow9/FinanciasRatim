@@ -16,6 +16,8 @@ interface OnboardingProps {
   /** `first`: antes do login, grava a marca ao sair. `replay`: sobreposicao de Ajustes, nunca grava. */
   mode: OnboardingMode
   onFinish: () => void
+  /** Veio de /convite: a saida leva ao cadastro, nunca ao login. */
+  invited?: boolean
 }
 
 // Plano 05-23 (S29-09, D-20 a D-22): quatro telas, as tres de boas-vindas do sketch 029 e a de adicionar
@@ -37,7 +39,7 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
  * Onboarding de quatro telas (IDEN-08, D-17, D-20 a D-22, plano 05-23). Cada cena de boas-vindas monta o
  * seu Vintem de entrada, que fala num balao e e decorativo (sem toque, sem IA). A navegacao e so pelos botoes.
  */
-export function Onboarding({ mode, onFinish }: OnboardingProps) {
+export function Onboarding({ mode, onFinish, invited = false }: OnboardingProps) {
   const [step, setStep] = useState(0)
   const [direction, setDirection] = useState<'forward' | 'back'>('forward')
   const reduced = useReducedMotion()
@@ -171,13 +173,18 @@ export function Onboarding({ mode, onFinish }: OnboardingProps) {
             />
           ))}
         </div>
+        {isLast && invited && !isApp ? (
+          <p className="mb-3 text-center text-xs text-muted-foreground">
+            Antes de abrir pelo ícone, crie sua conta aqui. É com ela que você entra.
+          </p>
+        ) : null}
         <Button
           type="button"
           size="circleLg"
           className="h-14 w-full bg-action text-action-text"
           onClick={isLast ? finish : () => go(step + 1, 'forward')}
         >
-          {isLast ? (replay ? 'Concluir' : isApp ? 'Entrar' : 'Já adicionei') : 'Continuar'}
+          {isLast && invited ? 'Criar conta' : isLast ? (replay ? 'Concluir' : isApp ? 'Entrar' : 'Já adicionei') : 'Continuar'}
         </Button>
       </div>
     </div>

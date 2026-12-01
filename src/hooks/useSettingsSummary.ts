@@ -52,8 +52,10 @@ export function useSettingsSummary({
   const expenses = categoryDefs.filter((d) => !d.archived && categoryKind(d) === 'gasto').length
   const pending = invites.load.status === 'ready' ? (invites.load.data.invites?.length ?? 0) : 0
 
+  const { salaryDay, secondPay } = personConfigFor(viewPerson)
+
   const values: SettingsValues = {
-    ciclo: `Dia ${personConfigFor(viewPerson).salaryDay}`,
+    ciclo: secondPay ? `Dias ${salaryDay} e ${secondPay.day}` : `Dia ${salaryDay}`,
     categorias: plural(expenses, 'categoria de gasto', 'categorias de gasto'),
     vintem: TONE_NAMES[vintemToneOf(settings)],
     aparencia: THEME_NAMES[pref],

@@ -160,6 +160,12 @@ export function CycleIncomeCard() {
   const [twoPayError, setTwoPayError] = useState<string | null>(null)
   const [twoPayFailed, setTwoPayFailed] = useState(false)
 
+  const openPayDays = () => {
+    if (locked) return
+    setPayDaysSession((n) => n + 1)
+    setPayDaysOpen(true)
+  }
+
   const openDay = () => {
     if (locked) return
     setDayDraft(config.salaryDay)
@@ -280,8 +286,7 @@ export function CycleIncomeCard() {
     setTwoPayError(null)
     setTwoPayFailed(false)
     if (next) {
-      setPayDaysSession((n) => n + 1)
-      setPayDaysOpen(true)
+      openPayDays()
       return
     }
     setTwoPaySaving(true)
@@ -308,16 +313,33 @@ export function CycleIncomeCard() {
 
   return (
     <SettingsCard id="ciclo" icon={Wallet} title="Ciclo e renda" subtitle="Quando você recebe e quanto">
-      <FieldRow
-        label="Dia em que recebo o salário"
-        value={String(config.salaryDay)}
-        onClick={openDay}
-        disabled={locked}
-        hint={locked ? READ_ONLY_HINT : undefined}
-      />
-      <p className="text-xs font-normal text-muted-foreground">
-        O ciclo começa nesse dia e termina na véspera do próximo. Em meses sem esse dia, vale o último dia do mês.
-      </p>
+      {config.secondPay ? (
+        <>
+          <FieldRow
+            label="Dias de pagamento"
+            value={`${config.salaryDay} e ${config.secondPay.day}`}
+            onClick={openPayDays}
+            disabled={locked}
+            hint={locked ? READ_ONLY_HINT : undefined}
+          />
+          <p className="text-xs font-normal text-muted-foreground">
+            O ciclo começa no 1º pagamento e vai até a véspera dele no mês seguinte. Em meses sem esse dia, vale o último dia do mês.
+          </p>
+        </>
+      ) : (
+        <>
+          <FieldRow
+            label="Dia em que recebo o salário"
+            value={String(config.salaryDay)}
+            onClick={openDay}
+            disabled={locked}
+            hint={locked ? READ_ONLY_HINT : undefined}
+          />
+          <p className="text-xs font-normal text-muted-foreground">
+            O ciclo começa nesse dia e termina na véspera do próximo. Em meses sem esse dia, vale o último dia do mês.
+          </p>
+        </>
+      )}
       <div>
         <div
           className={cn(

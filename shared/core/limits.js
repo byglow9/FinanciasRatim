@@ -255,9 +255,31 @@ export function setSalaryDay(config, day) {
 }
 
 /**
+ * Os dois dias trocados de lugar (D-10): o valor acompanha o dia, entao a 2a parte
+ * passa a ser a antiga 1a, na base e em cada ciclo. Ciclo sem parte propria so
+ * ganha uma quando a regra normal daria outro valor (total impar).
+ * @param {PersonConfig} config normalizada e com segundo pagamento
+ * @param {SecondPay} old segundo pagamento antes da troca
+ * @returns {PersonConfig}
+ */
+function swapPayDays(config, old) {
+  const cents = config.expectedIncomeCents - old.cents
+  /** @type {Record<string, number>} */
+  const overrides = {}
+  const next = { ...config, salaryDay: old.day, secondPay: { day: config.salaryDay, cents, overrides: {} } }
+  const keys = new Set([...Object.keys(old.overrides), ...Object.keys(config.incomeOverrides)])
+  for (const key of keys) {
+    const value = incomePartsForCycle(config, key)?.firstCents ?? 0
+    const own = Object.prototype.hasOwnProperty.call(old.overrides, key)
+    if (own || incomePartsForCycle(next, key)?.secondCents !== value) overrides[key] = value
+  }
+  return { ...next, secondPay: { ...next.secondPay, overrides } }
+}
+
+/**
  * Dias de pagamento (D-01, D-02). `secondDay` nulo desliga o segundo pagamento.
- * Ligando, o total base e dividido meio a meio; ja ligado, so os dias mudam.
- * Imutavel.
+ * Ligando, o total base e dividido meio a meio; ja ligado, so os dias mudam, e
+ * trocar um pelo outro leva o valor junto (D-10). Imutavel.
  * @param {unknown} config
  * @param {number} firstDay 1o pagamento, que abre o ciclo
  * @param {number | null} secondDay
@@ -268,8 +290,12 @@ export function setPaySchedule(config, firstDay, secondDay) {
     throw new Error('Dia do salario invalido')
   }
   if (firstDay === secondDay) throw new Error('Dias de pagamento iguais')
-  const { secondPay, ...base } = normalizePersonConfig(config)
+  const current = normalizePersonConfig(config)
+  const { secondPay, ...base } = current
   if (secondDay === null) return { ...base, salaryDay: firstDay }
+  if (secondPay && firstDay === secondPay.day && secondDay === current.salaryDay) {
+    return swapPayDays(current, secondPay)
+  }
   const cents = secondPay?.cents ?? Math.floor(base.expectedIncomeCents / 2)
   const overrides = secondPay?.overrides ?? {}
   return { ...base, salaryDay: firstDay, secondPay: { day: secondDay, cents, overrides } }

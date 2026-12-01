@@ -1,9 +1,12 @@
-// Guarda estatica da Fase 9 (recebimento em duas partes): o interruptor em "Salario e ciclo", a folha
-// do 2o dia e a linha "Ate dia X" na Home, sem formula de orcamento na interface.
+// Guarda estatica da Fase 9 (recebimento em duas partes): o interruptor em "Salario e ciclo", as folhas
+// dos dias e das partes, o resumo do indice e a linha "Ate dia X" na Home, sem formula de orcamento na
+// interface e sem o segundo pagamento chegar a IA, falas, Casal ou servidor.
 // Rodar: node --test test/static/phase9-two-pay.test.js
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { assertIncludes, code, exists, scaleProblems, touchProblems } from './helpers/phase3-1.js'
+import fs from 'node:fs'
+import path from 'node:path'
+import { assertIncludes, code, exists, listSrc, read, ROOT, scaleProblems, touchProblems } from './helpers/phase3-1.js'
 
 const CARD = 'src/components/settings/CycleIncomeCard.tsx'
 const SHEET = 'src/components/settings/PayDaysSheet.tsx'
@@ -98,4 +101,51 @@ test('com 2o pagamento a linha vira "Dias de pagamento" e abre a folha dos dois 
 test('o indice mostra "Dias X e Y" para quem recebe em duas vezes e "Dia X" para os demais', () => {
   const src = code(SUMMARY)
   assert.match(src, /secondPay\s*\?\s*`Dias \$\{salaryDay\} e \$\{secondPay\.day\}`\s*:\s*`Dia \$\{salaryDay\}`/)
+})
+
+test('perfil do parceiro: linhas e folhas novas respeitam locked', () => {
+  const card = code(CARD)
+  // abrir: as duas folhas recusam; gravar: a renda, as partes e o interruptor tambem
+  for (const opener of ['openPayDays', 'openIncome']) {
+    assert.match(card, new RegExp(`const ${opener} = \\([^)]*\\) => \\{\\s*if \\(locked\\) return`), opener)
+  }
+  assert.match(card, /if \(locked \|\| incomeSaving\) return/)
+  assert.match(card, /if \(locked \|\| twoPaySaving\) return/)
+  const rows = card.match(/<FieldRow\b[\s\S]*?\/>/g) ?? []
+  assert.equal(rows.length, 5, 'dias de pagamento, dia, renda e as duas partes')
+  for (const row of rows) assert.match(row, /disabled=\{locked\}/, row)
+
+  const sheet = code(SHEET)
+  assert.equal((sheet.match(/if \(locked \|\| saving\) return/g) ?? []).length, 2, 'gravar e enviar')
+  assert.equal((sheet.match(/disabled=\{saving \|\| locked\}/g) ?? []).length, 2, 'Mudar dia e Salvar')
+})
+
+test('D-11 e D-12: IA, falas do OINC, Casal e servidor nao leem o segundo pagamento', () => {
+  const banks = fs
+    .readdirSync(path.join(ROOT, 'shared/core'))
+    .filter((name) => /^oincLines.*\.js$/.test(name) && !name.endsWith('.test.js'))
+    .map((name) => `shared/core/${name}`)
+  assert.ok(banks.length > 0, 'bancos de falas nao encontrados')
+  const server = listSrc('server/src').filter((f) => !f.endsWith('.test.js'))
+  assert.ok(server.length > 0, 'server/src vazio')
+  const files = ['shared/core/aiSummary.js', 'shared/core/oincFacts.js', 'shared/core/couple.js', ...banks, ...server]
+  for (const f of files) assert.doesNotMatch(read(f), /secondPay|nextPay/, `${f} le o segundo pagamento`)
+})
+
+test('as partes so vem de incomePartsForCycle e a Home nao faz conta', () => {
+  for (const f of listSrc('src').filter((f) => !f.startsWith('src/types/'))) {
+    assert.doesNotMatch(code(f), /secondPay\??\.cents/, `${f} le a parte direto`)
+  }
+  assert.doesNotMatch(code(HOME), /\bsafeToSpend\b|\bincomePartsForCycle\b/)
+})
+
+test('interface da fase: escala, toque, sem emoji, console nem Ele ou Ela fixos', () => {
+  const files = [SHEET, CARD, SUMMARY]
+  assert.deepEqual(scaleProblems(files), [])
+  assert.deepEqual(touchProblems(files), [])
+  for (const f of files) {
+    const src = code(f)
+    assert.doesNotMatch(src, /console\./, `${f} registra em console`)
+    assert.doesNotMatch(src, /\bEl[ea]\b/, `${f} escreve Ele ou Ela fixo`)
+  }
 })

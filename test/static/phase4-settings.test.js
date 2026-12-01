@@ -3,28 +3,25 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { code, scaleProblems, touchProblems } from './helpers/phase3-1.js'
+import { SETTINGS_GROUPS } from '../../shared/core/settingsViews.js'
 
 const PAGE = 'src/pages/SettingsPage.tsx'
 const CARD = 'src/components/settings/VintemToneCard.tsx'
 const CONTEXT = 'src/contexts/AreaContext.tsx'
 const TYPES = 'src/types/index.ts'
 
-test('o cartao Vintem fica entre Aparencia e Notificacoes e nenhum cartao antigo muda de ordem', () => {
+test('no indice, OINC vem antes de Aparencia, que vem antes de Avisos, e os cartoes seguem montados', () => {
   const src = code(PAGE)
-  const order = [
-    '<CycleIncomeCard',
-    '<CategoriesCard',
-    '<AccountsCard',
-    '<BankConnections',
-    '<AppearanceCard',
-    '<VintemToneCard',
-    '<NotificationsCard',
-  ].map((tag) => {
-    const at = src.indexOf(tag)
-    assert.ok(at >= 0, `SettingsPage sem ${tag}`)
+  for (const tag of ['<CycleIncomeCard', '<CategoriesCard', '<AccountsCard', '<BankConnections', '<AppearanceCard', '<VintemToneCard', '<NotificationsCard']) {
+    assert.ok(src.includes(tag), `SettingsPage sem ${tag}`)
+  }
+  const views = SETTINGS_GROUPS.flatMap((g) => g.views)
+  const order = ['ciclo', 'categorias', 'contas', 'bancos', 'vintem', 'aparencia', 'notificacoes'].map((id) => {
+    const at = views.indexOf(id)
+    assert.ok(at >= 0, `indice sem ${id}`)
     return at
   })
-  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'cartoes fora da ordem do UI-SPEC')
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'linhas fora da ordem do layout aprovado')
 })
 
 test('updateVintemTone confere assertReady e grava so o campo de topo, sem ownerId', () => {

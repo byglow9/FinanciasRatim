@@ -4,6 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { code, read, scaleProblems, touchProblems } from './helpers/phase3-1.js'
+import { SETTINGS_GROUPS } from '../../shared/core/settingsViews.js'
 
 const APP = 'src/App.tsx'
 const PAGE = 'src/pages/InvitePage.tsx'
@@ -125,9 +126,11 @@ test('InvitesCard mostra o link so na criacao e nao guarda o token', () => {
 
 test('InvitesCard fica depois de Notificacoes e antes de Aplicativo, com ancora #convites', () => {
   const src = code(SETTINGS)
-  const order = ['<NotificationsCard', '<InvitesCard', '<AppCard'].map((tag) => {
-    const at = src.indexOf(tag)
-    assert.ok(at >= 0, `SettingsPage sem ${tag}`)
+  for (const tag of ['<NotificationsCard', '<InvitesCard', '<AppCard']) assert.ok(src.includes(tag), `SettingsPage sem ${tag}`)
+  const views = SETTINGS_GROUPS.flatMap((g) => g.views)
+  const order = ['notificacoes', 'convites', 'aplicativo'].map((id) => {
+    const at = views.indexOf(id)
+    assert.ok(at >= 0, `indice sem ${id}`)
     return at
   })
   assert.deepEqual(order, [...order].sort((a, b) => a - b))

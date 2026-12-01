@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SETTINGS_GROUPS } from '../../shared/core/settingsViews.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8')
@@ -90,9 +91,13 @@ test('os dois componentes: sem HTML bruto, emoji, console, tipografia fora da es
 
 test('SettingsPage: AccountsCard depois de CategoriesCard e antes de BankConnections', () => {
   const src = code(PAGE)
-  const order = ['<CycleIncomeCard', '<CategoriesCard', '<AccountsCard', '<BankConnections'].map((tag) => {
-    const at = src.indexOf(tag)
-    assert.ok(at >= 0, `SettingsPage sem ${tag}`)
+  for (const tag of ['<CycleIncomeCard', '<CategoriesCard', '<AccountsCard', '<BankConnections']) {
+    assert.ok(src.includes(tag), `SettingsPage sem ${tag}`)
+  }
+  const views = SETTINGS_GROUPS.flatMap((g) => g.views)
+  const order = ['ciclo', 'categorias', 'contas', 'bancos'].map((id) => {
+    const at = views.indexOf(id)
+    assert.ok(at >= 0, `indice sem ${id}`)
     return at
   })
   assert.deepEqual(order, [...order].sort((a, b) => a - b), 'cartoes fora da ordem')

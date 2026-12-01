@@ -767,9 +767,9 @@ async function scenarioExits({ page, check, navigate }) {
   }
 }
 
-// cenario 7: replay em Ajustes.
+// cenario 7: replay em Ajustes (sub-tela Instalar o app).
 async function scenarioReplay({ page, check, navigate }) {
-  await navigate('/configuracoes', `${ROW}`)
+  await navigate('/configuracoes#aplicativo', `${ROW}`)
   await page.evaluate(`localStorage.removeItem(${JSON.stringify(KEY)})`)
   const open = async () => {
     await page.evaluate(`(() => { const b = ${ROW}; b.focus(); b.click() })()`)

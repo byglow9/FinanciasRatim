@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { code, exists, read, scaleProblems, touchProblems } from './helpers/phase3-1.js'
+import { SETTINGS_GROUPS } from '../../shared/core/settingsViews.js'
 
 const STEPS = 'src/components/onboarding/InstallSteps.tsx'
 // Plano 05-23 (D-11, D-22): a cena de adicionar do onboarding e a casca tambem nunca dizem instalar.
@@ -87,24 +88,13 @@ test('AppCard tem a ancora, o icone, os textos do contrato e a folha', () => {
   assert.doesNotMatch(src, /useArea|readOnly/, 'o cartao nao depende de area nem de somente leitura')
 })
 
-test('SettingsPage: AppCard depois de Notificacoes e antes de Sair da conta, ordem anterior intacta', () => {
+test('SettingsPage: Aplicativo depois de Avisos no indice, Sair da conta presente e legenda preservada', () => {
   const src = code(PAGE)
-  const order = [
-    '<CycleIncomeCard',
-    '<CategoriesCard',
-    '<AccountsCard',
-    '<BankConnections',
-    '<AppearanceCard',
-    '<VintemToneCard',
-    '<NotificationsCard',
-    '<AppCard',
-    'Sair da conta',
-  ].map((tag) => {
-    const at = src.indexOf(tag)
-    assert.ok(at >= 0, `SettingsPage sem ${tag}`)
-    return at
-  })
-  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'cartoes fora da ordem')
+  for (const tag of ['<CycleIncomeCard', '<CategoriesCard', '<AccountsCard', '<BankConnections', '<AppearanceCard', '<VintemToneCard', '<NotificationsCard', '<AppCard', 'Sair da conta']) {
+    assert.ok(src.includes(tag), `SettingsPage sem ${tag}`)
+  }
+  const views = SETTINGS_GROUPS.flatMap((g) => g.views)
+  assert.ok(views.indexOf('notificacoes') >= 0 && views.indexOf('aplicativo') > views.indexOf('notificacoes'), 'Aplicativo antes de Avisos')
   assert.ok(src.includes('Ciclo, categorias, bancos e aparência'), 'subtitulo do cabecalho mudou')
 })
 

@@ -156,9 +156,9 @@ test('o servico usa apiFetch com token e devolve so motivos fixos (T-08-66)', ()
   }
 })
 
-test('Configuracoes monta o cartao antes do botao Sair da conta', () => {
+test('Configuracoes monta apagar conta uma vez, por ultimo, depois de Sair da conta', () => {
   const src = code(PAGE)
-  const order = ['<AppCard', '<DeleteAccountCard', 'Sair da conta'].map((text) => at(src, text))
+  const order = ['<AppCard', 'Sair da conta', '<DeleteAccountCard'].map((text) => at(src, text))
   assert.deepEqual(order, [...order].sort((a, b) => a - b))
   assert.equal(count(src, '<DeleteAccountCard'), 1)
 })

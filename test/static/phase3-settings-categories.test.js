@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CATEGORY_ICONS } from '../../shared/core/categories.js'
+import { SETTINGS_GROUPS } from '../../shared/core/settingsViews.js'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8')
@@ -30,7 +31,7 @@ function assertIncludes(file, texts) {
   }
 }
 
-test('SettingsPage tem o titulo, a legenda, os seis cartoes na ordem e o botao Sair da conta', () => {
+test('SettingsPage tem o titulo, a legenda, os cartoes, a ordem do indice e o botao Sair da conta', () => {
   assertIncludes(PAGE, [
     'Configurações',
     'Ciclo, categorias, bancos e aparência',
@@ -42,20 +43,16 @@ test('SettingsPage tem o titulo, a legenda, os seis cartoes na ordem e o botao S
     'h-12',
   ])
   const src = code(PAGE)
-  const order = [
-    '<CycleIncomeCard',
-    '<CategoriesCard',
-    '<AccountsCard',
-    '<BankConnections',
-    '<AppearanceCard',
-    '<NotificationsCard',
-  ].map((tag) => {
-    const at = src.indexOf(tag)
-    assert.ok(at >= 0, `SettingsPage sem ${tag}`)
-    return at
-  })
-  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'os seis cartoes estao fora da ordem do UI-SPEC')
-  assert.match(src, /useHashReveal\(undefined,\s*settingsStatus === 'ready'\)/)
+  for (const tag of ['<CycleIncomeCard', '<CategoriesCard', '<AccountsCard', '<BankConnections', '<AppearanceCard', '<NotificationsCard']) {
+    assert.ok(src.includes(tag), `SettingsPage sem ${tag}`)
+  }
+  // A ordem na tela e a do indice (settingsViews), nao a das tags na pagina.
+  assert.deepEqual(
+    SETTINGS_GROUPS.flatMap((g) => g.views),
+    ['ciclo', 'categorias', 'contas', 'bancos', 'vintem', 'aparencia', 'notificacoes', 'convites', 'aplicativo'],
+    'as sub-telas estao fora da ordem do indice',
+  )
+  assert.match(src, /useHashReveal\(undefined,\s*settingsStatus === 'ready' && view === null\)/)
   assert.match(src, /\bsignOut\b/)
 })
 

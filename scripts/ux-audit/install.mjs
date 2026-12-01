@@ -46,6 +46,11 @@ const ALREADY_APP_TEXT = 'Você já está usando o Coinc como app.'
 
 // Expressoes avaliadas na pagina.
 const CARD = `document.querySelector('section#aplicativo')`
+const SECTIONS = `[...document.querySelectorAll('section[id]')].map((s) => s.id)`
+const BACK = `document.querySelector('button[aria-label="Voltar para Configurações"]')`
+const INDEX_ROWS = `[...document.querySelectorAll('main a[href^="/configuracoes#"]')]`
+// Em MOCK nao ha servidor: a linha Convites nao aparece.
+const EXPECTED_ROWS = ['ciclo', 'categorias', 'contas', 'bancos', 'vintem', 'aparencia', 'notificacoes', 'aplicativo']
 const ROW = `[...(${CARD}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.includes('Adicionar à tela inicial'))`
 const DIALOG = `document.querySelector('[role="dialog"][aria-modal="true"]')`
 const TABLIST = `${DIALOG}?.querySelector('[role="tablist"][aria-label="Aparelho"]')`
@@ -283,26 +288,48 @@ const READY = `${CARD}`
 async function scenarioSheet({ page, check, navigate }) {
   await navigate(ROUTE, READY)
 
-  // cenario 1: o cartao existe, vem depois de Notificacoes e antes de Sair da conta.
+  // cenario 1: a sub-tela traz so o cartao Aplicativo, e o indice leva ate ele e volta (indice com sub-telas).
   const card = await page.evaluate(`(() => {
     const c = ${CARD}
     if (!c) return null
-    const sections = [...document.querySelectorAll('main section[id], section[id]')].map((s) => s.id)
-    const logout = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sair da conta'))
     return {
       title: c.querySelector('h2')?.textContent ?? '',
       subtitle: c.querySelector('header p')?.textContent ?? '',
       row: ${ROW}?.textContent ?? '',
-      sections,
-      afterNotifications: !!document.querySelector('section#notificacoes')?.compareDocumentPosition(c) && (document.querySelector('section#notificacoes').compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-      beforeLogout: !!logout && (c.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
-      isLast: sections[sections.length - 1] === 'aplicativo',
+      sections: ${SECTIONS},
+      back: !!(${BACK}),
     }
   })()`)
   check('cenario-1-cartao-aplicativo-existe', card !== null && card.title === 'Aplicativo' && card.subtitle === 'Coinc na tela inicial', { card })
   if (card === null) return
   check('cenario-1-linha-com-o-texto-do-contrato', card.row.includes('Adicionar à tela inicial') && card.row.includes('Passo a passo para Android e iPhone'), { row: card.row })
-  check('cenario-1-depois-de-notificacoes-e-antes-de-sair', card.afterNotifications && card.beforeLogout && card.isLast, { sections: card.sections })
+  check('cenario-1-sub-tela-so-com-aplicativo-e-com-voltar', JSON.stringify(card.sections) === '["aplicativo"]' && card.back, { sections: card.sections, back: card.back })
+
+  await page.evaluate(`${BACK}?.click()`)
+  const atIndex = await until(page, `${INDEX_ROWS}.length > 0 && !${CARD}`, 4000)
+  const index = await page.evaluate(`(() => {
+    const rows = ${INDEX_ROWS}
+    const logout = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sair da conta'))
+    const last = rows[rows.length - 1]
+    return {
+      path: location.pathname + location.hash,
+      rows: rows.map((a) => a.getAttribute('href').split('#')[1]),
+      logoutAfter: !!logout && !!last && (last.compareDocumentPosition(logout) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    }
+  })()`)
+  check('cenario-1-voltar-leva-ao-indice-na-ordem-sem-convites', atIndex && index.path === '/configuracoes' && JSON.stringify(index.rows) === JSON.stringify(EXPECTED_ROWS), index)
+  check('cenario-1-sair-da-conta-depois-das-linhas', index.logoutAfter, index)
+
+  const tapRow = () => page.evaluate(`document.querySelector('a[href="${ROUTE}"]')?.click()`)
+  await tapRow()
+  check('cenario-1-linha-do-indice-reabre-a-sub-tela', await until(page, `${CARD}`, 4000), {})
+  await page.evaluate(`history.back()`)
+  check('cenario-1-voltar-do-navegador-volta-ao-indice', await until(page, `${INDEX_ROWS}.length > 0 && !${CARD} && location.hash === ''`, 4000), {})
+
+  await navigate('/configuracoes#bancos', `document.querySelector('section#bancos')`)
+  const direct = await page.evaluate(SECTIONS)
+  check('cenario-1-link-direto-de-bancos-abre-so-bancos', JSON.stringify(direct) === '["bancos"]', { sections: direct })
+  await navigate(ROUTE, READY)
 
   const opened = await openSheet(page)
   check('cenario-1-linha-abre-a-folha', opened, {})

@@ -983,6 +983,7 @@ const OVERLAY_LIST = [
     root: LAST_DIALOG,
     veil: SHEET_VEIL,
     open: async (page) => {
+      await clickExpr(page, `document.querySelector('a[href="/configuracoes#categorias"]')`, 'linha Categorias do indice')
       await clickExpr(page, byText('+ Nova'), 'botao + Nova')
     },
   },
@@ -992,6 +993,7 @@ const OVERLAY_LIST = [
     root: `${LAST_DIALOG}?.querySelector('[role="radiogroup"][aria-label="Ícone"]')`,
     veil: SHEET_VEIL,
     open: async (page) => {
+      await clickExpr(page, `document.querySelector('a[href="/configuracoes#categorias"]')`, 'linha Categorias do indice')
       await clickExpr(page, byText('+ Nova'), 'botao + Nova')
       await waitUntil(page, `${LAST_DIALOG}?.querySelector('[role="radiogroup"][aria-label="Ícone"]')`)
       await sleep(300)

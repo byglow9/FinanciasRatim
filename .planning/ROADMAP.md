@@ -638,11 +638,12 @@ Plans:
   4. Quem recebe uma vez só continua exatamente como hoje
 
 **UI hint**: yes
-**Plans:** 0 plans
+**Plans:** 2 plans
 
 Plans:
 
-- [ ] TBD (run /gsd-plan-phase 9 to break down)
+- [ ] 09-01-PLAN.md — Desenho aprovado pelo dono e caminho inteiro: ligar "Recebo em duas vezes", meio a meio e "Até dia X você tem" na Home
+- [ ] 09-02-PLAN.md — Ajustar cada parte, escolher o primeiro pagamento, guardas e suíte completa
 
 ## Progress
 
@@ -658,4 +659,4 @@ Plans:
 | 6. Cartão de crédito | 18/20 | In Progress|  |
 | 7. Push e Vintém com IA | 19/19 | Complete (UAT em aberto) | 2026-11-27 |
 | 8. Visão do casal e multiusuário | 13/14 | In Progress|  |
-| 9. Recebimento em duas partes | 0/0 | Not started |  |
+| 9. Recebimento em duas partes | 0/2 | Not started |  |

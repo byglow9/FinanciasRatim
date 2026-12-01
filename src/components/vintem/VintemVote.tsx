@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ThumbsDown, ThumbsUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 export interface VintemVoteProps {
   onVote: (voto: 'sim' | 'nao') => void
@@ -12,7 +13,8 @@ export interface VintemVoteProps {
  * Botoes de voto da fala (07.1, D-12): gostei e nao gostei, de 44 px. Ficam ao lado do balao, nunca
  * dentro dele (o balao e um botao). O pai deve usar `key` com o id da fala para o voto reiniciar.
  * Fundo opaco e sombra para ler sobre
- * qualquer conteudo nos temas claro e escuro. Sem animacao propria.
+ * qualquer conteudo nos temas claro e escuro. Sem animacao propria. Depois do toque o gostei fica
+ * preenchido na cor de acao, com o icone cheio (o retorno do nao gostei e o aviso fechar).
  */
 export function VintemVote({ onVote, align = 'center' }: VintemVoteProps) {
   const [liked, setLiked] = useState(false)
@@ -27,14 +29,14 @@ export function VintemVote({ onVote, align = 'center' }: VintemVoteProps) {
         size="circle"
         aria-label="Gostei dessa fala"
         aria-pressed={liked}
-        className={`shadow-float motion-reduce:transition-none ${small}`}
+        className={`shadow-float motion-reduce:transition-none aria-pressed:bg-action aria-pressed:text-action-text aria-pressed:hover:bg-action ${small}`}
         onClick={() => {
           if (liked) return
           setLiked(true)
           onVote('sim')
         }}
       >
-        <ThumbsUp aria-hidden="true" className="h-5 w-5" />
+        <ThumbsUp aria-hidden="true" className={cn('h-5 w-5', liked && 'fill-current')} />
       </Button>
       <Button
         type="button"

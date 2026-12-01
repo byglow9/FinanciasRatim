@@ -185,6 +185,15 @@ test('os botoes de voto sao de 44 px, com fundo opaco, sombra e sem animacao pro
   assert.match(src, /align\?: 'start' \| 'center' \| 'end'/, 'sem o lado do porco')
 })
 
+test('o gostei tocado fica preenchido na cor de acao, com o icone cheio', () => {
+  const src = code(VOTE)
+  for (const variant of ['aria-pressed:bg-action', 'aria-pressed:text-action-text', 'aria-pressed:hover:bg-action']) {
+    assert.equal((src.match(new RegExp(`(?<![\\w:-])${variant}(?![\\w/-])`, 'g')) ?? []).length, 1, `${variant} deve aparecer uma vez`)
+  }
+  assert.match(src, /<ThumbsUp aria-hidden="true" className=\{cn\('h-5 w-5', liked && 'fill-current'\)\}/, 'icone sem fill-current condicionado a liked')
+  assert.equal((src.match(/fill-current/g) ?? []).length, 1, 'so o gostei enche o icone')
+})
+
 // ---------------------------------------------------------------------------------------------
 // Task 3: fatos locais da propria pessoa e reacao a compra importada
 // ---------------------------------------------------------------------------------------------

@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 8
-current_phase_name: Visão do casal e multiusuário
+current_phase: 09
+current_phase_name: recebimento-em-duas-partes
 status: executing
-stopped_at: Completed 08-13-PLAN.md
-last_updated: "2026-11-30T20:09:41.391Z"
-last_activity: 2026-11-27
-last_activity_desc: Phase 8 execution started
-state_head: 2d8fcde8e8c627d56d5ab129bd51fc9f5308a900
+stopped_at: Completed 09-01-PLAN.md
+last_updated: "2026-12-01T14:44:15.382Z"
+last_activity: 2026-12-01
+last_activity_desc: Phase 09 execution started
+state_head: 787c9b8f2254236c0101baad3c71a812f198fc9e
 progress:
-  total_phases: 10
+  total_phases: 11
   completed_phases: 2
-  total_plans: 179
-  completed_plans: 177
-  percent: 20
+  total_plans: 181
+  completed_plans: 178
+  percent: 18
 ---
 
 # Project State
@@ -23,14 +23,14 @@ progress:
 See: .planning/PROJECT.md (updated 2026-11-17)
 
 **Core value:** Em segundos o usuário sabe quanto ainda pode gastar no mês (com base em limites por categoria) e o Vintém o ajuda a não estourar.
-**Current focus:** Phase 8 — Visão do casal e multiusuário
+**Current focus:** Phase 09 — recebimento-em-duas-partes
 
 ## Current Position
 
-Phase: 8 (Visão do casal e multiusuário) — EXECUTING
-Plan: 6 of 14
+Phase: 09 (recebimento-em-duas-partes) — EXECUTING
+Plan: 2 of 2
 Status: Ready to execute
-Last activity: 2026-11-27 — Phase 8 execution started
+Last activity: 2026-12-01 — Phase 09 execution started
 Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .planning/phases/07.1-falas-do-oinc-com-qualidade/.continue-here.md
 
 ## Performance Metrics
@@ -170,6 +170,7 @@ Retomar por: /gsd-plan-phase 8 (contexto pronto); aceite da 07.1 pendente em .pl
 | Phase 08 P03 | 35min | 3 tasks | 11 files |
 | Phase 08 P12 | 2 sessoes | 4 tasks | 5 files |
 | Phase 08 P13 | 5min | 3 tasks | 4 files |
+| Phase 09 P01 | 9min | 3 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -280,6 +281,9 @@ Recent decisions affecting current work:
 - [Phase 8]: 08-12: o dono aprovou a politica de exclusao recomendada; o compartilhado fica com quem permanece, o ultimo membro apaga tudo, o OWNER_HID nunca sai pela interface
 - [Phase 8]: 08-12: o cenario de exclusao e conferido de novo na execucao do job; sem o par, vira ultimo membro
 - [Phase 08]: 08-13: motivo fixo rede somado aos tres do plano; aviso de saida na folha e no toast, com signOut sem espera; campos somente leitura durante o envio
+- [Phase 09]: 09-01: salaryDay segue como 1o pagamento e expectedIncomeCents como total; so a 2a parte e gravada em personConfig.secondPay
+- [Phase 09]: 09-01: dono aprovou o desenho sem mudancas; a linha Ate dia X mostra o pior dos dois, some no 2o pagamento e desligar apaga sem confirmar
+- [Phase 09]: 09-01: nao publicar antes do 09-02; aparelho com versao antiga regrava o no da pessoa e apaga o 2o pagamento
 
 ### Pending Todos
 
@@ -320,8 +324,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-11-30T20:09:41.233Z
-Stopped at: Completed 08-13-PLAN.md
+Last session: 2026-12-01T14:44:15.221Z
+Stopped at: Completed 09-01-PLAN.md
 Resume file: None
 
 ## Pendências humanas abertas (24/11/2026)
